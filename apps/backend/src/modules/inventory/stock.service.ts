@@ -6,6 +6,7 @@ import {
 import type { Prisma, StockMovementType } from '@prisma/client';
 import type { StockAdjustmentDto } from '@nodedr-restaurant/types';
 import { PrismaService } from '../../prisma/prisma.service';
+import { lockBranchRestaurantFinancialState } from '../../common/financial/restaurant-coordination';
 import { round3 } from '../../common/money';
 
 type Tx = Prisma.TransactionClient;
@@ -264,6 +265,7 @@ export class StockService {
     dto: StockAdjustmentDto,
   ) {
     return this.prisma.$transaction(async (tx) => {
+      await lockBranchRestaurantFinancialState(tx, branchId);
       const ingredient = await tx.ingredient.findFirst({
         where: { id: ingredientId, branchId },
       });

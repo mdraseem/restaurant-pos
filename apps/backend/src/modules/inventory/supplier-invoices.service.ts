@@ -8,7 +8,9 @@ import type {
   SupplierPaymentDto,
 } from '@nodedr-restaurant/types';
 import { PrismaService } from '../../prisma/prisma.service';
+import { lockBranchRestaurantFinancialState } from '../../common/financial/restaurant-coordination';
 import { round2 } from '../../common/money';
+import { assertUpiEligible } from '../../common/financial/upi';
 
 @Injectable()
 export class SupplierInvoicesService {
@@ -47,41 +49,46 @@ export class SupplierInvoicesService {
     userId: string,
     dto: SupplierInvoiceDto,
   ) {
-    const supplier = await this.prisma.supplier.findFirst({
-      where: { id: dto.supplierId, branchId },
-    });
-    if (!supplier)
-      throw new BadRequestException('Supplier not found in this branch');
-
-    if (dto.purchaseOrderId) {
-      const po = await this.prisma.purchaseOrder.findFirst({
-        where: { id: dto.purchaseOrderId, branchId },
+    return this.prisma.$transaction(async (tx) => {
+      await lockBranchRestaurantFinancialState(tx, branchId);
+      const supplier = await tx.supplier.findFirst({
+        where: { id: dto.supplierId, branchId },
       });
-      if (!po)
-        throw new BadRequestException(
-          'Purchase order not found in this branch',
-        );
-    }
-    if (dto.goodsReceiptId) {
-      const grn = await this.prisma.goodsReceipt.findFirst({
-        where: { id: dto.goodsReceiptId, branchId },
-      });
-      if (!grn)
-        throw new BadRequestException('Goods receipt not found in this branch');
-    }
+      if (!supplier)
+        throw new BadRequestException('Supplier not found in this branch');
 
-    return this.prisma.supplierInvoice.create({
-      data: {
-        branchId,
-        supplierId: dto.supplierId,
-        purchaseOrderId: dto.purchaseOrderId,
-        goodsReceiptId: dto.goodsReceiptId,
-        invoiceNumber: dto.invoiceNumber,
-        invoiceDate: dto.invoiceDate,
-        dueDate: dto.dueDate,
-        totalAmount: round2(dto.totalAmount),
-        recordedById: userId,
-      },
+      if (dto.purchaseOrderId) {
+        const po = await tx.purchaseOrder.findFirst({
+          where: { id: dto.purchaseOrderId, branchId },
+        });
+        if (!po)
+          throw new BadRequestException(
+            'Purchase order not found in this branch',
+          );
+      }
+      if (dto.goodsReceiptId) {
+        const grn = await tx.goodsReceipt.findFirst({
+          where: { id: dto.goodsReceiptId, branchId },
+        });
+        if (!grn)
+          throw new BadRequestException(
+            'Goods receipt not found in this branch',
+          );
+      }
+
+      return tx.supplierInvoice.create({
+        data: {
+          branchId,
+          supplierId: dto.supplierId,
+          purchaseOrderId: dto.purchaseOrderId,
+          goodsReceiptId: dto.goodsReceiptId,
+          invoiceNumber: dto.invoiceNumber,
+          invoiceDate: dto.invoiceDate,
+          dueDate: dto.dueDate,
+          totalAmount: round2(dto.totalAmount),
+          recordedById: userId,
+        },
+      });
     });
   }
 
@@ -97,6 +104,11 @@ export class SupplierInvoicesService {
     dto: SupplierPaymentDto,
   ) {
     return this.prisma.$transaction(async (tx) => {
+      await lockBranchRestaurantFinancialState(tx, branchId);
+      if (dto.paymentMethod === 'UPI') {
+        await assertUpiEligible(tx, branchId);
+      }
+      await tx.$queryRaw`SELECT "id" FROM "supplier_invoices" WHERE "id" = ${invoiceId} AND "branchId" = ${branchId} FOR UPDATE`;
       const invoice = await tx.supplierInvoice.findFirst({
         where: { id: invoiceId, branchId },
       });
@@ -139,15 +151,22 @@ export class SupplierInvoicesService {
   }
 
   async cancelInvoice(branchId: string, id: string) {
-    const invoice = await this.getInvoice(branchId, id);
-    if (Number(invoice.amountPaid) > 0) {
-      throw new BadRequestException(
-        'Cannot cancel an invoice that already has payments recorded',
-      );
-    }
-    return this.prisma.supplierInvoice.update({
-      where: { id },
-      data: { status: 'CANCELLED' },
+    return this.prisma.$transaction(async (tx) => {
+      await lockBranchRestaurantFinancialState(tx, branchId);
+      await tx.$queryRaw`SELECT "id" FROM "supplier_invoices" WHERE "id" = ${id} AND "branchId" = ${branchId} FOR UPDATE`;
+      const invoice = await tx.supplierInvoice.findFirst({
+        where: { id, branchId },
+      });
+      if (!invoice) throw new NotFoundException('Supplier invoice not found');
+      if (Number(invoice.amountPaid) > 0) {
+        throw new BadRequestException(
+          'Cannot cancel an invoice that already has payments recorded',
+        );
+      }
+      return tx.supplierInvoice.update({
+        where: { id },
+        data: { status: 'CANCELLED' },
+      });
     });
   }
 

@@ -6,6 +6,7 @@ import {
 import type { Prisma, PrismaClient } from '@prisma/client';
 import { AuditService } from '../../audit/audit.service';
 import { PrismaService } from '../../prisma/prisma.service';
+import { lockBranchRestaurantFinancialState } from '../../common/financial/restaurant-coordination';
 import { CsvError, parseCsv, type ParsedCsv } from './csv';
 import {
   ingredientKey,
@@ -133,8 +134,9 @@ export class ImportsService {
       });
     }
     const result = await this.prisma.$transaction(
-      (tx) =>
-        this.plan(
+      async (tx) => {
+        await lockBranchRestaurantFinancialState(tx, branchId);
+        return this.plan(
           kind,
           tx,
           branchId,
@@ -144,7 +146,8 @@ export class ImportsService {
           opts,
           userId,
           true,
-        ),
+        );
+      },
       { timeout: 120_000, maxWait: 10_000 },
     );
     await this.audit.record({

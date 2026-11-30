@@ -35,7 +35,7 @@ import {
   type SupplierInvoice,
   type SupplierQuotation,
 } from "@/hooks/use-inventory";
-import { formatCurrency } from "@/lib/format";
+import { useMoney } from "@/hooks/use-money";
 
 const REQUEST_NEXT: Record<PurchaseRequest["status"], PurchaseRequest["status"][]> = {
   DRAFT: ["PENDING_APPROVAL"],
@@ -227,6 +227,7 @@ function QuotationsSection({ branchId }: { branchId: string | null }) {
 }
 
 function SupplierInvoicesSection({ branchId }: { branchId: string | null }) {
+  const formatCurrency = useMoney();
   const { data: invoices, isLoading } = useSupplierInvoices(branchId);
 
   return (

@@ -22,7 +22,7 @@ import {
 } from "@/hooks/use-orders";
 import { useFloors } from "@/hooks/use-tables";
 import { ApiError } from "@/lib/api";
-import { formatCurrency } from "@/lib/format";
+import { useMoney } from "@/hooks/use-money";
 
 const KITCHEN_STARTED = new Set(["PREPARING", "READY", "SERVED"]);
 
@@ -40,6 +40,7 @@ export function EditBillDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
+  const formatCurrency = useMoney();
   const { data: order, isLoading } = useOrder(branchId, open ? orderId : null);
   const { data: floors } = useFloors(branchId);
   const updateOrder = useUpdateOrder(branchId);

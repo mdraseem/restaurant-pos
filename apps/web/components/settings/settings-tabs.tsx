@@ -20,12 +20,11 @@ interface SettingsTab {
 
 const TABS: SettingsTab[] = [
   { label: "General", href: "/settings" },
+  { label: "POS Terminals", href: "/settings/terminals", permission: "settings.manage" },
   { label: "Staff", href: "/settings/staff", permission: "users.manage" },
   { label: "Roles", href: "/settings/roles", permission: "roles.manage" },
   { label: "Audit Log", href: "/settings/audit-log", permission: "audit_log.view" },
   { label: "Backup", href: "/settings/backup", permission: "backup.manage" },
-  { label: "Updates", href: "/settings/updates", permission: "system.update" },
-  { label: "Server Sync", href: "/settings/sync", permission: "settings.manage" },
   { label: "Integrations", href: "/settings/integrations", permission: "settings.manage" },
   { label: "API Keys", href: "/settings/api-keys" },
   { label: "Security", href: "/settings/security" },

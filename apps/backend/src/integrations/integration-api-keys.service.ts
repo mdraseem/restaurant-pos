@@ -10,6 +10,7 @@ import type {
 } from '@nodedr-restaurant/types';
 import { PrismaService } from '../prisma/prisma.service';
 import { BranchAccessService } from '../common/services/branch-access.service';
+import { lockRestaurantFinancialState } from '../common/financial/restaurant-coordination';
 
 const TOKEN_PREFIX = 'ordr_ext_';
 const MAX_ACTIVE_KEYS_PER_RESTAURANT = 20;
@@ -123,13 +124,18 @@ export class IntegrationApiKeysService {
     if (!old) throw new NotFoundException('API key not found');
     const { raw, hash, lastFour } = this.generateToken();
     const created = await this.prisma.$transaction(async (tx) => {
+      await lockRestaurantFinancialState(tx, actor.restaurantId, 'shared');
+      const current = await tx.integrationApiKey.findFirst({
+        where: { id, restaurantId: actor.restaurantId, revokedAt: null },
+      });
+      if (!current) throw new NotFoundException('API key not found');
       const next = await tx.integrationApiKey.create({
         data: {
-          restaurantId: old.restaurantId,
-          branchId: old.branchId,
-          name: old.name,
-          scopes: old.scopes,
-          expiresAt: old.expiresAt,
+          restaurantId: current.restaurantId,
+          branchId: current.branchId,
+          name: current.name,
+          scopes: current.scopes,
+          expiresAt: current.expiresAt,
           tokenHash: hash,
           lastFour,
           createdById: actor.id,

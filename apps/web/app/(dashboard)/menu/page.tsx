@@ -34,10 +34,11 @@ import {
   type MenuItem,
 } from "@/hooks/use-menu";
 import { ApiError } from "@/lib/api";
-import { formatCurrency } from "@/lib/format";
+import { useMoney } from "@/hooks/use-money";
 import { cn } from "@/lib/utils";
 
 export default function MenuPage() {
+  const formatCurrency = useMoney();
   const { branchId } = useBranch();
   const { data: me } = useCurrentUser();
   // menu.view alone is read-only; every edit control needs menu.manage.
@@ -69,7 +70,7 @@ export default function MenuPage() {
   };
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="kitchnlive-management flex flex-col gap-6">
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-[32px] font-semibold tracking-tight text-foreground">Menu</h1>

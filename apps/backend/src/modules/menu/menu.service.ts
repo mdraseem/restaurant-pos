@@ -10,6 +10,8 @@ import type {
 } from '@nodedr-restaurant/types';
 import { AuditService } from '../../audit/audit.service';
 import { PrismaService } from '../../prisma/prisma.service';
+import type { Prisma } from '@prisma/client';
+import { lockBranchRestaurantFinancialState } from '../../common/financial/restaurant-coordination';
 
 @Injectable()
 export class MenuService {
@@ -82,8 +84,12 @@ export class MenuService {
     });
   }
 
-  async getItem(branchId: string, id: string) {
-    const item = await this.prisma.menuItem.findFirst({
+  async getItem(
+    branchId: string,
+    id: string,
+    db: Prisma.TransactionClient = this.prisma,
+  ) {
+    const item = await db.menuItem.findFirst({
       where: { id, branchId },
       include: {
         modifierGroups: {
@@ -97,19 +103,32 @@ export class MenuService {
 
   async createItem(branchId: string, dto: MenuItemDto) {
     const { modifierGroupIds, ...rest } = dto;
-    await this.assertModifierGroupsInBranch(branchId, modifierGroupIds);
-    return this.prisma.menuItem.create({
-      data: {
-        ...rest,
-        branchId,
-        modifierGroups: {
-          create: modifierGroupIds.map((modifierGroupId, index) => ({
-            modifierGroupId,
-            sortOrder: index,
-          })),
+    return this.prisma.$transaction(async (tx) => {
+      await lockBranchRestaurantFinancialState(tx, branchId);
+      await this.assertModifierGroupsInBranch(branchId, modifierGroupIds, tx);
+      const category = await tx.menuCategory.findFirst({
+        where: { id: dto.categoryId, branchId },
+      });
+      if (!category) throw new NotFoundException('Category not found');
+      if (dto.stationId) {
+        const station = await tx.kitchenStation.findFirst({
+          where: { id: dto.stationId, branchId },
+        });
+        if (!station) throw new NotFoundException('Kitchen station not found');
+      }
+      return tx.menuItem.create({
+        data: {
+          ...rest,
+          branchId,
+          modifierGroups: {
+            create: modifierGroupIds.map((modifierGroupId, index) => ({
+              modifierGroupId,
+              sortOrder: index,
+            })),
+          },
         },
-      },
-      include: { modifierGroups: { include: { modifierGroup: true } } },
+        include: { modifierGroups: { include: { modifierGroup: true } } },
+      });
     });
   }
 
@@ -119,13 +138,24 @@ export class MenuService {
     userId: string,
     dto: Partial<MenuItemDto>,
   ) {
-    const existing = await this.getItem(branchId, id);
     const { modifierGroupIds, ...rest } = dto;
-    if (modifierGroupIds) {
-      await this.assertModifierGroupsInBranch(branchId, modifierGroupIds);
-    }
-
-    const updated = await this.prisma.$transaction(async (tx) => {
+    const { updated, existing } = await this.prisma.$transaction(async (tx) => {
+      await lockBranchRestaurantFinancialState(tx, branchId);
+      const existing = await this.getItem(branchId, id, tx);
+      if (modifierGroupIds)
+        await this.assertModifierGroupsInBranch(branchId, modifierGroupIds, tx);
+      if (rest.categoryId) {
+        const category = await tx.menuCategory.findFirst({
+          where: { id: rest.categoryId, branchId },
+        });
+        if (!category) throw new NotFoundException('Category not found');
+      }
+      if (rest.stationId) {
+        const station = await tx.kitchenStation.findFirst({
+          where: { id: rest.stationId, branchId },
+        });
+        if (!station) throw new NotFoundException('Kitchen station not found');
+      }
       if (modifierGroupIds) {
         await tx.menuItemModifierGroup.deleteMany({
           where: { menuItemId: id },
@@ -138,7 +168,8 @@ export class MenuService {
           })),
         });
       }
-      return tx.menuItem.update({ where: { id }, data: rest });
+      const updated = await tx.menuItem.update({ where: { id }, data: rest });
+      return { existing, updated };
     });
 
     // Price is the single most owner-relevant field here, so it's logged
@@ -164,9 +195,10 @@ export class MenuService {
   private async assertModifierGroupsInBranch(
     branchId: string,
     modifierGroupIds: string[],
+    db: Prisma.TransactionClient = this.prisma,
   ) {
     if (modifierGroupIds.length === 0) return;
-    const count = await this.prisma.modifierGroup.count({
+    const count = await db.modifierGroup.count({
       where: { id: { in: modifierGroupIds }, branchId },
     });
     if (count !== new Set(modifierGroupIds).size) {
@@ -177,8 +209,11 @@ export class MenuService {
   }
 
   async deleteItem(branchId: string, id: string) {
-    await this.getItem(branchId, id);
-    await this.prisma.menuItem.delete({ where: { id } });
+    await this.prisma.$transaction(async (tx) => {
+      await lockBranchRestaurantFinancialState(tx, branchId);
+      await this.getItem(branchId, id, tx);
+      await tx.menuItem.delete({ where: { id } });
+    });
     return { ok: true };
   }
 
@@ -193,9 +228,12 @@ export class MenuService {
 
   createModifierGroup(branchId: string, dto: ModifierGroupDto) {
     const { modifiers, ...rest } = dto;
-    return this.prisma.modifierGroup.create({
-      data: { ...rest, branchId, modifiers: { create: modifiers } },
-      include: { modifiers: true },
+    return this.prisma.$transaction(async (tx) => {
+      await lockBranchRestaurantFinancialState(tx, branchId);
+      return tx.modifierGroup.create({
+        data: { ...rest, branchId, modifiers: { create: modifiers } },
+        include: { modifiers: true },
+      });
     });
   }
 
@@ -204,10 +242,10 @@ export class MenuService {
     id: string,
     dto: Partial<ModifierGroupDto>,
   ) {
-    await this.assertModifierGroupInBranch(branchId, id);
-
     const { modifiers, ...rest } = dto;
     return this.prisma.$transaction(async (tx) => {
+      await lockBranchRestaurantFinancialState(tx, branchId);
+      await this.assertModifierGroupInBranch(branchId, id, tx);
       if (modifiers) {
         await tx.modifier.deleteMany({ where: { groupId: id } });
         await tx.modifier.createMany({
@@ -223,13 +261,20 @@ export class MenuService {
   }
 
   async deleteModifierGroup(branchId: string, id: string) {
-    await this.assertModifierGroupInBranch(branchId, id);
-    await this.prisma.modifierGroup.delete({ where: { id } });
+    await this.prisma.$transaction(async (tx) => {
+      await lockBranchRestaurantFinancialState(tx, branchId);
+      await this.assertModifierGroupInBranch(branchId, id, tx);
+      await tx.modifierGroup.delete({ where: { id } });
+    });
     return { ok: true };
   }
 
-  private async assertModifierGroupInBranch(branchId: string, id: string) {
-    const group = await this.prisma.modifierGroup.findFirst({
+  private async assertModifierGroupInBranch(
+    branchId: string,
+    id: string,
+    db: Prisma.TransactionClient = this.prisma,
+  ) {
+    const group = await db.modifierGroup.findFirst({
       where: { id, branchId },
     });
     if (!group) throw new NotFoundException('Modifier group not found');
@@ -242,25 +287,26 @@ export class MenuService {
     comboItemId: string,
     components: { componentItemId: string; quantity: number }[],
   ) {
-    await this.getItem(branchId, comboItemId);
     if (components.some((c) => c.componentItemId === comboItemId)) {
       throw new BadRequestException(
         'A combo cannot include itself as a component',
       );
     }
-    const componentIds = components.map((c) => c.componentItemId);
-    if (componentIds.length > 0) {
-      const count = await this.prisma.menuItem.count({
-        where: { id: { in: componentIds }, branchId },
-      });
-      if (count !== new Set(componentIds).size) {
-        throw new BadRequestException(
-          'One or more combo components are invalid for this branch',
-        );
-      }
-    }
-
     return this.prisma.$transaction(async (tx) => {
+      await lockBranchRestaurantFinancialState(tx, branchId);
+      await this.getItem(branchId, comboItemId, tx);
+      const componentIds = components.map((c) => c.componentItemId);
+      if (componentIds.length > 0) {
+        const count = await tx.menuItem.count({
+          where: { id: { in: componentIds }, branchId },
+        });
+        if (count !== new Set(componentIds).size) {
+          throw new BadRequestException(
+            'One or more combo components are invalid for this branch',
+          );
+        }
+      }
+
       await tx.comboComponent.deleteMany({ where: { comboItemId } });
       if (components.length > 0) {
         await tx.comboComponent.createMany({

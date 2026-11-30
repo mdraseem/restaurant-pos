@@ -16,7 +16,7 @@ import { PaymentMethodButtons } from "@/components/pos/payment-method-buttons";
 import { Label } from "@/components/ui/label";
 import { useRecordSupplierPayment, type SupplierInvoice } from "@/hooks/use-inventory";
 import { ApiError } from "@/lib/api";
-import { formatCurrency } from "@/lib/format";
+import { useMoney } from "@/hooks/use-money";
 
 const METHODS = ["CASH", "CARD", "UPI", "BANK_TRANSFER", "WALLET", "OTHER"] as const;
 
@@ -27,6 +27,7 @@ export function RecordPaymentDialog({
   branchId: string | null;
   invoice: SupplierInvoice;
 }) {
+  const formatCurrency = useMoney();
   const [open, setOpen] = useState(false);
   const remaining = Number(invoice.totalAmount) - Number(invoice.amountPaid);
   const [amount, setAmount] = useState(() => String(remaining));

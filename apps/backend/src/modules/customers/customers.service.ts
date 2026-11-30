@@ -5,6 +5,7 @@ import type {
   CustomerDto,
 } from '@nodedr-restaurant/types';
 import { PrismaService } from '../../prisma/prisma.service';
+import { lockBranchRestaurantFinancialState } from '../../common/financial/restaurant-coordination';
 
 @Injectable()
 export class CustomersService {
@@ -65,8 +66,12 @@ export class CustomersService {
   // or blocks on past orders/gift cards; it just detaches them from the
   // profile being removed.
   async remove(branchId: string, id: string) {
-    await this.assertInBranch(branchId, id);
-    await this.prisma.customer.delete({ where: { id } });
+    await this.prisma.$transaction(async (tx) => {
+      await lockBranchRestaurantFinancialState(tx, branchId);
+      const customer = await tx.customer.findFirst({ where: { id, branchId } });
+      if (!customer) throw new NotFoundException('Customer not found');
+      await tx.customer.delete({ where: { id } });
+    });
     return { ok: true };
   }
 

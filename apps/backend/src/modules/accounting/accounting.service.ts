@@ -4,9 +4,11 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import type { CashClosingDto, ExpenseDto } from '@nodedr-restaurant/types';
+import type { Prisma } from '@prisma/client';
 import { zonedRange } from '../../common/time';
 import { BranchTimeService } from '../../common/services/branch-time.service';
 import { PrismaService } from '../../prisma/prisma.service';
+import { lockBranchRestaurantFinancialState } from '../../common/financial/restaurant-coordination';
 import { expectedCash, gstSummary, round2 } from './accounting.calc';
 
 const dayStart = (d: string) => new Date(`${d}T00:00:00.000Z`);
@@ -30,45 +32,66 @@ export class AccountingService {
   }
 
   createExpense(branchId: string, userId: string, dto: ExpenseDto) {
-    return this.prisma.expense.create({
-      data: {
-        branchId,
-        createdById: userId,
-        spentOn: dayStart(dto.spentOn),
-        category: dto.category,
-        amount: dto.amount,
-        note: dto.note,
-        paidFromCash: dto.paidFromCash,
-      },
+    return this.prisma.$transaction(async (tx) => {
+      await lockBranchRestaurantFinancialState(tx, branchId);
+      return tx.expense.create({
+        data: {
+          branchId,
+          createdById: userId,
+          spentOn: dayStart(dto.spentOn),
+          category: dto.category,
+          amount: dto.amount,
+          note: dto.note,
+          paidFromCash: dto.paidFromCash,
+        },
+      });
     });
   }
 
   async deleteExpense(branchId: string, id: string) {
-    const expense = await this.prisma.expense.findFirst({
-      where: { id, branchId },
+    await this.prisma.$transaction(async (tx) => {
+      await lockBranchRestaurantFinancialState(tx, branchId);
+      const expense = await tx.expense.findFirst({
+        where: { id, branchId },
+      });
+      if (!expense) throw new NotFoundException('Expense not found');
+      const closed = await tx.cashClosing.findUnique({
+        where: {
+          branchId_businessDate: { branchId, businessDate: expense.spentOn },
+        },
+      });
+      if (closed && expense.paidFromCash)
+        throw new BadRequestException(
+          'That day is already closed — the cash count includes this expense',
+        );
+      await tx.expense.delete({ where: { id } });
     });
-    if (!expense) throw new NotFoundException('Expense not found');
-    const closed = await this.prisma.cashClosing.findUnique({
-      where: {
-        branchId_businessDate: { branchId, businessDate: expense.spentOn },
-      },
-    });
-    if (closed && expense.paidFromCash)
-      throw new BadRequestException(
-        'That day is already closed — the cash count includes this expense',
-      );
-    await this.prisma.expense.delete({ where: { id } });
     return { ok: true };
   }
 
   // --- Daily cash closing --------------------------------------------------
 
   /** What the till should hold for a day, before anyone counts it. */
-  async closingPreview(branchId: string, date: string, openingFloat = 0) {
+  async closingPreview(
+    branchId: string,
+    date: string,
+    openingFloat = 0,
+    tx?: Prisma.TransactionClient,
+  ) {
     const from = dayStart(date); // @db.Date column: a plain calendar date
-    const range = zonedRange(date, date, await this.time.tzForBranch(branchId));
+    const branch = tx
+      ? await tx.branch.findUnique({
+          where: { id: branchId },
+          select: { restaurant: { select: { timezone: true } } },
+        })
+      : null;
+    const timezone = tx
+      ? (branch?.restaurant.timezone ?? 'Asia/Kolkata')
+      : await this.time.tzForBranch(branchId);
+    const range = zonedRange(date, date, timezone);
+    const db = tx ?? this.prisma;
     const [sales, refunds, expenses] = await Promise.all([
-      this.prisma.payment.aggregate({
+      db.payment.aggregate({
         where: {
           method: 'CASH',
           createdAt: range,
@@ -76,7 +99,7 @@ export class AccountingService {
         },
         _sum: { amount: true },
       }),
-      this.prisma.refund.aggregate({
+      db.refund.aggregate({
         where: {
           method: 'CASH',
           createdAt: range,
@@ -84,7 +107,7 @@ export class AccountingService {
         },
         _sum: { amount: true },
       }),
-      this.prisma.expense.aggregate({
+      db.expense.aggregate({
         where: { branchId, spentOn: from, paidFromCash: true },
         _sum: { amount: true },
       }),
@@ -107,33 +130,37 @@ export class AccountingService {
   }
 
   async closeDay(branchId: string, userId: string, dto: CashClosingDto) {
-    const existing = await this.prisma.cashClosing.findUnique({
-      where: {
-        branchId_businessDate: {
+    return this.prisma.$transaction(async (tx) => {
+      await lockBranchRestaurantFinancialState(tx, branchId);
+      const existing = await tx.cashClosing.findUnique({
+        where: {
+          branchId_businessDate: {
+            branchId,
+            businessDate: dayStart(dto.businessDate),
+          },
+        },
+      });
+      if (existing) throw new BadRequestException('This day is already closed');
+      const p = await this.closingPreview(
+        branchId,
+        dto.businessDate,
+        dto.openingFloat,
+        tx,
+      );
+      return tx.cashClosing.create({
+        data: {
           branchId,
           businessDate: dayStart(dto.businessDate),
+          openingFloat: dto.openingFloat,
+          cashSales: p.cashSales,
+          cashExpenses: p.cashExpenses,
+          expectedCash: p.expectedCash,
+          countedCash: dto.countedCash,
+          variance: round2(dto.countedCash - p.expectedCash),
+          note: dto.note,
+          closedById: userId,
         },
-      },
-    });
-    if (existing) throw new BadRequestException('This day is already closed');
-    const p = await this.closingPreview(
-      branchId,
-      dto.businessDate,
-      dto.openingFloat,
-    );
-    return this.prisma.cashClosing.create({
-      data: {
-        branchId,
-        businessDate: dayStart(dto.businessDate),
-        openingFloat: dto.openingFloat,
-        cashSales: p.cashSales,
-        cashExpenses: p.cashExpenses,
-        expectedCash: p.expectedCash,
-        countedCash: dto.countedCash,
-        variance: round2(dto.countedCash - p.expectedCash),
-        note: dto.note,
-        closedById: userId,
-      },
+      });
     });
   }
 

@@ -13,7 +13,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useI18n } from "@/lib/i18n/context";
 import { api, ApiError } from "@/lib/api";
 import { playSuccessChime, vibrateSuccess } from "@/lib/celebrate";
-import { formatCurrency } from "@/lib/format";
+import { formatMoney } from "@/lib/format";
 
 interface PublicMenuItem {
   id: string;
@@ -72,6 +72,15 @@ interface PublicMenuCategory {
 interface PublicMenuResponse {
   branchName: string;
   tableName: string;
+  financialProfile: {
+    currency: string;
+    locale: string;
+    timezone: string;
+    country: string;
+    taxRegime: string;
+    taxMode: "INCLUSIVE" | "EXCLUSIVE";
+    taxLabel: string;
+  };
   categories: PublicMenuCategory[];
 }
 
@@ -117,6 +126,8 @@ export default function PublicMenuPage({
     queryFn: () => api.get<PublicMenuResponse>(`/public/menu/${qrToken}`),
     retry: false,
   });
+  const formatCurrency = (value: number | string) =>
+    data ? formatMoney(value, data.financialProfile) : "—";
 
   // Live status of the table's tab and any pending waiter/bill request.
   const { data: status } = useQuery({
@@ -405,6 +416,7 @@ export default function PublicMenuPage({
         item={pickerItem}
         open={!!pickerItem}
         onOpenChange={(open) => !open && setPickerItem(null)}
+        formatMoney={formatCurrency}
         onConfirm={(ids, label) => {
           if (!pickerItem) return;
           const extra = ids.reduce((sum, id) => {
@@ -416,7 +428,11 @@ export default function PublicMenuPage({
       />
 
       <footer className="border-t border-border px-5 py-6 text-center text-xs text-muted-foreground">
-        {t("order.pricesIncludeTax")}
+        {data?.financialProfile
+          ? data.financialProfile.taxMode === "INCLUSIVE"
+            ? `${t("order.pricesIncludeTax")} (${data.financialProfile.taxLabel})`
+            : `${data.financialProfile.taxLabel} is added at checkout.`
+          : null}
       </footer>
 
       {cartCount > 0 && (

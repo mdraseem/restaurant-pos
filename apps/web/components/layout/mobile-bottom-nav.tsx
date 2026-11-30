@@ -41,7 +41,7 @@ export function MobileBottomNav({
   return (
     <nav
       aria-label="Primary"
-      className="fixed inset-x-0 bottom-0 z-30 flex border-t border-border bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden"
+      className="fixed inset-x-0 bottom-0 z-30 flex border-t border-sidebar-border bg-sidebar/95 pb-[env(safe-area-inset-bottom)] backdrop-blur lg:hidden"
     >
       {primary.map((item) => {
         const isActive = pathname?.startsWith(item.href);
@@ -54,7 +54,7 @@ export function MobileBottomNav({
             className={cn(
               itemClass,
               "h-16",
-              isActive ? "text-primary" : "text-muted-foreground active:text-foreground",
+              isActive ? "text-[var(--kitchnlive-green)]" : "text-sidebar-foreground/60 active:text-sidebar-foreground",
             )}
           >
             <Icon className="h-5 w-5" strokeWidth={isActive ? 2.5 : 2} />
@@ -68,7 +68,7 @@ export function MobileBottomNav({
       <button
         type="button"
         onClick={onMore}
-        className={cn(itemClass, "h-16 text-muted-foreground active:text-foreground")}
+        className={cn(itemClass, "h-16 text-sidebar-foreground/60 active:text-sidebar-foreground")}
       >
         <MoreHorizontal className="h-5 w-5" />
         <span>More</span>

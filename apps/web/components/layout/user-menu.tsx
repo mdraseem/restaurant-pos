@@ -35,7 +35,7 @@ export function UserMenu({ user }: { user?: SessionUser }) {
       <button
         type="button"
         onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
-        className="flex h-9 w-9 items-center justify-center rounded-lg text-muted-foreground hover:bg-secondary"
+        className="flex h-10 w-10 items-center justify-center rounded-[var(--kitchnlive-radius-sm)] text-[var(--kitchnlive-muted)] transition-colors hover:bg-[var(--kitchnlive-paper)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kitchnlive-green)] dark:hover:bg-white/10"
         aria-label="Toggle theme"
       >
         <Sun className="h-[18px] w-[18px] dark:hidden" />
@@ -43,9 +43,9 @@ export function UserMenu({ user }: { user?: SessionUser }) {
       </button>
 
       <DropdownMenu>
-        <DropdownMenuTrigger className="flex items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-secondary">
+        <DropdownMenuTrigger className="flex min-h-10 items-center gap-2 rounded-[var(--kitchnlive-radius-sm)] px-2 py-1.5 transition-colors hover:bg-[var(--kitchnlive-paper)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--kitchnlive-green)] dark:hover:bg-white/10">
           <Avatar className="h-8 w-8">
-            <AvatarFallback className="bg-primary text-xs font-medium text-primary-foreground">
+            <AvatarFallback className="bg-[var(--kitchnlive-green)] text-xs font-semibold text-[var(--kitchnlive-cream)]">
               {initials(user?.name)}
             </AvatarFallback>
           </Avatar>

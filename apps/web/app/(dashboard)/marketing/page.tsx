@@ -16,16 +16,18 @@ import {
   usePromotions,
 } from "@/hooks/use-marketing";
 import { ApiError } from "@/lib/api";
-import { formatCurrency } from "@/lib/format";
+import { useMoney } from "@/hooks/use-money";
 import { cn } from "@/lib/utils";
 
 const errMsg = (e: unknown) => (e instanceof ApiError ? e.message : "Something went wrong");
 const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const TABS = ["coupons", "happy hour", "campaigns"] as const;
 type Tab = (typeof TABS)[number];
-const discountText = (kind: string, value: string) => (kind === "PERCENT" ? `${Number(value)}% off` : `${formatCurrency(value)} off`);
+const discountText = (kind: string, value: string, formatMoney: (amount: number | string) => string) =>
+  kind === "PERCENT" ? `${Number(value)}% off` : `${formatMoney(value)} off`;
 
 function Coupons({ branchId }: { branchId: string | null }) {
+  const formatCurrency = useMoney();
   const { data, isLoading } = useCoupons(branchId);
   const { createCoupon, couponActive, deleteCoupon } = useMarketingActions(branchId);
   const [f, setF] = useState({ code: "", kind: "PERCENT", value: "", minOrderAmount: "", usageLimit: "" });
@@ -71,7 +73,7 @@ function Coupons({ branchId }: { branchId: string | null }) {
               <div>
                 <p className={cn("font-mono font-medium", !c.isActive && "text-muted-foreground line-through")}>{c.code}</p>
                 <p className="text-xs text-muted-foreground">
-                  {discountText(c.kind, c.value)}
+                  {discountText(c.kind, c.value, formatCurrency)}
                   {Number(c.minOrderAmount) > 0 && ` · min ${formatCurrency(c.minOrderAmount)}`}
                   {` · used ${c.usedCount}${c.usageLimit ? ` / ${c.usageLimit}` : ""}`}
                 </p>
@@ -98,6 +100,7 @@ function Coupons({ branchId }: { branchId: string | null }) {
 }
 
 function HappyHour({ branchId }: { branchId: string | null }) {
+  const formatCurrency = useMoney();
   const { data, isLoading } = usePromotions(branchId);
   const { createPromotion, promotionActive, deletePromotion } = useMarketingActions(branchId);
   const [f, setF] = useState({ name: "", kind: "PERCENT", value: "", start: "16:00", end: "19:00", days: [1, 2, 3, 4, 5] as number[] });
@@ -143,7 +146,7 @@ function HappyHour({ branchId }: { branchId: string | null }) {
               <div>
                 <p className={cn("font-medium", !p.isActive && "text-muted-foreground line-through")}>{p.name}</p>
                 <p className="text-xs text-muted-foreground">
-                  {discountText(p.kind, p.value)} · {p.daysOfWeek.map((d) => DAY_NAMES[d]).join(", ")} · {p.startTime}–{p.endTime}
+                  {discountText(p.kind, p.value, formatCurrency)} · {p.daysOfWeek.map((d) => DAY_NAMES[d]).join(", ")} · {p.startTime}–{p.endTime}
                 </p>
               </div>
               <div className="flex gap-2">

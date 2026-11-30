@@ -22,9 +22,10 @@ import {
 import { hasPermission, useCurrentUser } from "@/hooks/use-auth";
 import { useBranch } from "@/hooks/use-branch";
 import { useIngredients, useTrackingStatus } from "@/hooks/use-inventory";
-import { formatCurrency } from "@/lib/format";
+import { useMoney } from "@/hooks/use-money";
 
 function InventoryView() {
+  const formatCurrency = useMoney();
   const { branchId } = useBranch();
   const { data: me } = useCurrentUser();
   const canImport = hasPermission(me?.user, "inventory.manage");
@@ -42,7 +43,7 @@ function InventoryView() {
   );
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="kitchnlive-management flex flex-col gap-6">
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-[32px] font-semibold tracking-tight text-foreground">Inventory</h1>

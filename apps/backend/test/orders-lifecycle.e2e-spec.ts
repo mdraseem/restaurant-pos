@@ -18,6 +18,7 @@ const run = process.env.LIFECYCLE_E2E ? describe : describe.skip;
 const BRANCH = 'demo-branch';
 const q = `?branchId=${BRANCH}`;
 const tag = randomUUID().slice(0, 6);
+jest.setTimeout(30_000);
 const ROLES = ['WAITER', 'CASHIER', 'KITCHEN_STAFF', 'RESTAURANT_MANAGER'];
 
 // Records every job sent to it; `up=false` refuses connections like a dead printer.

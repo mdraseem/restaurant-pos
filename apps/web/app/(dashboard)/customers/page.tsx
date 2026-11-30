@@ -13,6 +13,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useBranch } from "@/hooks/use-branch";
 import { useCustomers, useDeleteCustomer, type Customer } from "@/hooks/use-customers";
 import { ApiError } from "@/lib/api";
+import { useMoney } from "@/hooks/use-money";
 
 export default function CustomersPage() {
   const { branchId } = useBranch();
@@ -20,6 +21,7 @@ export default function CustomersPage() {
   const { data: customers, isLoading } = useCustomers(branchId, search || undefined);
   const deleteCustomer = useDeleteCustomer(branchId);
   const [editingCustomer, setEditingCustomer] = useState<Customer | null>(null);
+  const formatCurrency = useMoney();
 
   const onDelete = (e: React.MouseEvent, customer: Customer) => {
     e.preventDefault();
@@ -78,7 +80,7 @@ export default function CustomersPage() {
                 </span>
                 {Number(c.walletBalance) > 0 && (
                   <span className="flex items-center gap-1">
-                    <Gift className="h-3.5 w-3.5" />₹{c.walletBalance}
+                    <Gift className="h-3.5 w-3.5" />{formatCurrency(c.walletBalance)}
                   </span>
                 )}
                 <div className="flex items-center gap-0.5">

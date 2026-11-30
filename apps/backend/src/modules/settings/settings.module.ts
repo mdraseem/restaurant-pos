@@ -8,5 +8,6 @@ import { SettingsService } from './settings.service';
   imports: [AuditModule],
   controllers: [SettingsController],
   providers: [SettingsService, BranchAccessService],
+  exports: [SettingsService],
 })
 export class SettingsModule {}

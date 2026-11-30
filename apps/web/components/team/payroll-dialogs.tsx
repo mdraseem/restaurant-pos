@@ -9,7 +9,7 @@ import { Label } from "@/components/ui/label";
 import { StatusNote, useNoteToast } from "@/components/ui/status-note";
 import { fetchSlip, useHrActions, type PayrollRunDetail, type SalarySlip } from "@/hooks/use-hr";
 import { ApiError } from "@/lib/api";
-import { formatCurrency } from "@/lib/format";
+import { useMoney } from "@/hooks/use-money";
 
 const errMsg = (e: unknown) => (e instanceof ApiError ? e.message : "Something went wrong");
 type Line = PayrollRunDetail["lines"][number];
@@ -107,6 +107,7 @@ export function PayRunDialog({
   total: string;
   onClose: () => void;
 }) {
+  const formatCurrency = useMoney();
   const { payRun } = useHrActions(branchId);
   const { note, clear, toast } = useNoteToast();
   const [method, setMethod] = useState<"CASH" | "BANK_TRANSFER" | "UPI" | "OTHER">("BANK_TRANSFER");
@@ -170,7 +171,7 @@ const esc = (v: unknown) =>
   String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 const day = (s: string) => new Date(s).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 
-function slipHtml(s: SalarySlip) {
+function slipHtml(s: SalarySlip, formatCurrency: (amount: number | string) => string) {
   const row = (label: string, v: number) => (v ? `<tr><td>${esc(label)}</td><td class="r">${esc(formatCurrency(v))}</td></tr>` : "");
   return `<!doctype html><html><head><meta charset="utf-8"><title>Salary slip - ${esc(s.employee)}</title>
 <style>body{font:14px system-ui,sans-serif;margin:32px;color:#111}h1{font-size:18px;margin:0}h2{font-size:13px;margin:18px 0 6px;text-transform:uppercase;color:#555}
@@ -187,6 +188,7 @@ ${s.note ? `<p class="m">Note: ${esc(s.note)}</p>` : ""}
 }
 
 export function SlipButton({ branchId, runId, userId }: { branchId: string | null; runId: string; userId: string }) {
+  const formatCurrency = useMoney();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   return (
@@ -211,7 +213,7 @@ export function SlipButton({ branchId, runId, userId }: { branchId: string | nul
         try {
           const slip = await fetchSlip(branchId, runId, userId);
           w.document.open();
-          w.document.write(slipHtml(slip));
+          w.document.write(slipHtml(slip, formatCurrency));
           w.document.close();
         } catch (e) {
           w.close();

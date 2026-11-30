@@ -4,6 +4,7 @@ import { NotificationsService } from '../../notifications/notifications.service'
 import { PrismaService } from '../../prisma/prisma.service';
 import { RealtimeGateway } from '../../realtime/realtime.gateway';
 import { OrdersService } from '../orders/orders.service';
+import { resolvePublicFinancialMetadata } from './public-financial-metadata';
 
 @Injectable()
 export class PublicMenuService {
@@ -17,7 +18,31 @@ export class PublicMenuService {
   private async resolveTable(qrToken: string) {
     const table = await this.prisma.table.findUnique({
       where: { qrToken },
-      include: { floor: { include: { branch: true } } },
+      include: {
+        floor: {
+          include: {
+            branch: {
+              include: {
+                restaurant: { select: { currency: true, timezone: true } },
+                taxProfileVersions: {
+                  where: { retiredAt: null },
+                  orderBy: { version: 'desc' },
+                  take: 1,
+                  select: {
+                    country: true,
+                    currency: true,
+                    locale: true,
+                    timezone: true,
+                    taxRegime: true,
+                    taxMode: true,
+                    standardTaxRate: true,
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
     });
     if (!table) throw new NotFoundException('This QR code is not recognized');
     return table;
@@ -26,10 +51,25 @@ export class PublicMenuService {
   async getMenuByQrToken(qrToken: string) {
     const table = await this.resolveTable(qrToken);
     const branch = table.floor.branch;
+    const financialProfile = resolvePublicFinancialMetadata({
+      activeProfile: branch.taxProfileVersions[0] ?? null,
+      legacyBranch: {
+        country: branch.country,
+        currency: branch.restaurant.currency,
+        locale: `en-${branch.country}`,
+        timezone: branch.restaurant.timezone,
+        taxRegime: branch.taxRegime,
+        taxMode: branch.taxMode,
+        taxId: branch.taxId,
+        gstNumber: branch.gstNumber,
+        taxLabel: branch.taxLabel,
+      },
+    });
     const categories = await this.menuCategoriesForBranch(branch.id);
     return {
       branchName: branch.name,
       tableName: table.name ?? `Table ${table.number}`,
+      financialProfile,
       categories,
     };
   }

@@ -42,6 +42,8 @@ const buttonVariants = cva(
 
 function Button({
   className,
+  nativeButton,
+  render,
   variant = "default",
   size = "default",
   ...props
@@ -51,6 +53,8 @@ function Button({
       data-slot="button"
       data-variant={variant}
       className={cn(buttonVariants({ variant, size, className }))}
+      nativeButton={render ? false : nativeButton}
+      render={render}
       {...props}
     />
   )

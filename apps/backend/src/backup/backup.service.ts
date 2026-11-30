@@ -11,6 +11,7 @@ import {
   ForbiddenException,
   Injectable,
   Logger,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import {
@@ -617,6 +618,7 @@ export class BackupService {
    */
   async restore(user: SessionUser, id: string, dto: RestoreBackupDto) {
     this.requireOwner(user);
+    this.assertLiveRestoreUnavailable();
     if (dto.confirm !== 'RESTORE') {
       throw new BadRequestException(
         'This is destructive. Pass confirm: "RESTORE" to proceed.',
@@ -735,6 +737,12 @@ export class BackupService {
     } finally {
       await fs.rm(workDir, { recursive: true, force: true });
     }
+  }
+
+  private assertLiveRestoreUnavailable(): void {
+    throw new ServiceUnavailableException(
+      'Live restore is unavailable. Use an authorized offline maintenance procedure with all trading services stopped.',
+    );
   }
 
   // Instance-wide event -> notify every OWNER-role user across every

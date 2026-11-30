@@ -11,11 +11,18 @@ import type {
   MenuItemTrackingDto,
 } from '@nodedr-restaurant/types';
 import { PrismaService } from '../../prisma/prisma.service';
+import { lockBranchRestaurantFinancialState } from '../../common/financial/restaurant-coordination';
 import { round2 } from '../../common/money';
 import { StockService } from './stock.service';
 import { planStockUsage, type PlanItem, type StockPlan } from './stock-plan';
 
 type Tx = Prisma.TransactionClient;
+
+export function orderedStockNeeds(needs: ReadonlyMap<string, number>) {
+  return [...needs.entries()].sort(([left], [right]) =>
+    left.localeCompare(right),
+  );
+}
 
 @Injectable()
 export class InventoryService {
@@ -33,8 +40,8 @@ export class InventoryService {
     });
   }
 
-  async getIngredient(branchId: string, id: string) {
-    const ingredient = await this.prisma.ingredient.findFirst({
+  async getIngredient(branchId: string, id: string, db: Tx = this.prisma) {
+    const ingredient = await db.ingredient.findFirst({
       where: { id, branchId },
     });
     if (!ingredient) throw new NotFoundException('Ingredient not found');
@@ -42,7 +49,10 @@ export class InventoryService {
   }
 
   createIngredient(branchId: string, dto: IngredientDto) {
-    return this.prisma.ingredient.create({ data: { ...dto, branchId } });
+    return this.prisma.$transaction(async (tx) => {
+      await lockBranchRestaurantFinancialState(tx, branchId);
+      return tx.ingredient.create({ data: { ...dto, branchId } });
+    });
   }
 
   async updateIngredient(
@@ -50,21 +60,27 @@ export class InventoryService {
     id: string,
     dto: Partial<IngredientDto>,
   ) {
-    await this.getIngredient(branchId, id);
-    return this.prisma.ingredient.update({ where: { id }, data: dto });
+    return this.prisma.$transaction(async (tx) => {
+      await lockBranchRestaurantFinancialState(tx, branchId);
+      await this.getIngredient(branchId, id, tx);
+      return tx.ingredient.update({ where: { id }, data: dto });
+    });
   }
 
   async deleteIngredient(branchId: string, id: string) {
-    await this.getIngredient(branchId, id);
-    const usedInRecipe = await this.prisma.recipeIngredient.count({
-      where: { ingredientId: id },
+    await this.prisma.$transaction(async (tx) => {
+      await lockBranchRestaurantFinancialState(tx, branchId);
+      await this.getIngredient(branchId, id, tx);
+      const usedInRecipe = await tx.recipeIngredient.count({
+        where: { ingredientId: id },
+      });
+      if (usedInRecipe > 0) {
+        throw new BadRequestException(
+          'Ingredient is used in a menu item recipe — remove it from every recipe first',
+        );
+      }
+      await tx.ingredient.delete({ where: { id } });
     });
-    if (usedInRecipe > 0) {
-      throw new BadRequestException(
-        'Ingredient is used in a menu item recipe — remove it from every recipe first',
-      );
-    }
-    await this.prisma.ingredient.delete({ where: { id } });
     return { ok: true };
   }
 
@@ -125,9 +141,9 @@ export class InventoryService {
   // GoodsReceiptsService on every GRN — so recipe cost here is always a
   // live, accurate read, not a stale snapshot recomputed on a timer.
 
-  async getRecipe(branchId: string, menuItemId: string) {
-    await this.assertMenuItemInBranch(branchId, menuItemId);
-    const lines = await this.prisma.recipeIngredient.findMany({
+  async getRecipe(branchId: string, menuItemId: string, db: Tx = this.prisma) {
+    await this.assertMenuItemInBranch(branchId, menuItemId, db);
+    const lines = await db.recipeIngredient.findMany({
       where: { menuItemId },
       include: { ingredient: true },
       orderBy: { createdAt: 'asc' },
@@ -152,24 +168,23 @@ export class InventoryService {
     menuItemId: string,
     lines: RecipeLineDto[],
   ) {
-    await this.assertMenuItemInBranch(branchId, menuItemId);
-
     const ingredientIds = lines.map((l) => l.ingredientId);
     if (new Set(ingredientIds).size !== ingredientIds.length) {
       throw new BadRequestException('Duplicate ingredient in recipe');
     }
-    if (ingredientIds.length > 0) {
-      const count = await this.prisma.ingredient.count({
-        where: { id: { in: ingredientIds }, branchId },
-      });
-      if (count !== ingredientIds.length) {
-        throw new BadRequestException(
-          'One or more ingredients not found in this branch',
-        );
+    return this.prisma.$transaction(async (tx) => {
+      await lockBranchRestaurantFinancialState(tx, branchId);
+      await this.assertMenuItemInBranch(branchId, menuItemId, tx);
+      if (ingredientIds.length > 0) {
+        const count = await tx.ingredient.count({
+          where: { id: { in: ingredientIds }, branchId },
+        });
+        if (count !== ingredientIds.length) {
+          throw new BadRequestException(
+            'One or more ingredients not found in this branch',
+          );
+        }
       }
-    }
-
-    await this.prisma.$transaction(async (tx) => {
       await tx.recipeIngredient.deleteMany({ where: { menuItemId } });
       if (lines.length > 0) {
         await tx.recipeIngredient.createMany({
@@ -180,21 +195,20 @@ export class InventoryService {
           })),
         });
       }
-    });
-
-    const recipe = await this.getRecipe(branchId, menuItemId);
-    await this.prisma.menuItem.update({
-      where: { id: menuItemId },
-      data: { costPrice: recipe.totalCost },
-    });
-    // Saving recipe lines on an untracked item means "deduct these when sold".
-    if (lines.length > 0) {
-      await this.prisma.menuItem.updateMany({
-        where: { id: menuItemId, inventoryTracking: 'NONE' },
-        data: { inventoryTracking: 'RECIPE' },
+      const recipe = await this.getRecipe(branchId, menuItemId, tx);
+      await tx.menuItem.update({
+        where: { id: menuItemId },
+        data: { costPrice: recipe.totalCost },
       });
-    }
-    return recipe;
+      // Saving recipe lines on an untracked item means "deduct these when sold".
+      if (lines.length > 0) {
+        await tx.menuItem.updateMany({
+          where: { id: menuItemId, inventoryTracking: 'NONE' },
+          data: { inventoryTracking: 'RECIPE' },
+        });
+      }
+      return recipe;
+    });
   }
 
   async getTracking(branchId: string, menuItemId: string) {
@@ -220,33 +234,40 @@ export class InventoryService {
     menuItemId: string,
     dto: MenuItemTrackingDto,
   ) {
-    await this.assertMenuItemInBranch(branchId, menuItemId);
-    if (dto.inventoryTracking === 'DIRECT') {
-      const ingredient = await this.prisma.ingredient.findFirst({
-        where: { id: dto.stockIngredientId ?? '', branchId },
-        select: { id: true },
-      });
-      if (!ingredient) {
-        throw new BadRequestException('Stock item not found in this branch');
+    await this.prisma.$transaction(async (tx) => {
+      await lockBranchRestaurantFinancialState(tx, branchId);
+      await this.assertMenuItemInBranch(branchId, menuItemId, tx);
+      if (dto.inventoryTracking === 'DIRECT') {
+        const ingredient = await tx.ingredient.findFirst({
+          where: { id: dto.stockIngredientId ?? '', branchId },
+          select: { id: true },
+        });
+        if (!ingredient) {
+          throw new BadRequestException('Stock item not found in this branch');
+        }
       }
-    }
-    await this.prisma.menuItem.update({
-      where: { id: menuItemId },
-      data: {
-        inventoryTracking: dto.inventoryTracking,
-        stockIngredientId:
-          dto.inventoryTracking === 'DIRECT' ? dto.stockIngredientId : null,
-        stockQuantityPerSale:
-          dto.inventoryTracking === 'DIRECT'
-            ? (dto.stockQuantityPerSale ?? 1)
-            : 1,
-      },
+      await tx.menuItem.update({
+        where: { id: menuItemId },
+        data: {
+          inventoryTracking: dto.inventoryTracking,
+          stockIngredientId:
+            dto.inventoryTracking === 'DIRECT' ? dto.stockIngredientId : null,
+          stockQuantityPerSale:
+            dto.inventoryTracking === 'DIRECT'
+              ? (dto.stockQuantityPerSale ?? 1)
+              : 1,
+        },
+      });
     });
     return this.getTracking(branchId, menuItemId);
   }
 
-  private async assertMenuItemInBranch(branchId: string, menuItemId: string) {
-    const item = await this.prisma.menuItem.findFirst({
+  private async assertMenuItemInBranch(
+    branchId: string,
+    menuItemId: string,
+    db: Tx = this.prisma,
+  ) {
+    const item = await db.menuItem.findFirst({
       where: { id: menuItemId, branchId },
       select: { id: true },
     });
@@ -283,7 +304,11 @@ export class InventoryService {
     if (already > 0) return { skipped: [] };
 
     const plan = await this.planFor(tx, lines);
-    for (const [ingredientId, quantity] of plan.needs) {
+    // Every checkout must acquire several ingredient locks in the same
+    // order. The plan is a Map whose insertion order can follow cart input;
+    // ordering by immutable ingredient ID avoids a checkout A/B deadlocking
+    // against B/A while preserving each ingredient's FIFO batch selection.
+    for (const [ingredientId, quantity] of orderedStockNeeds(plan.needs)) {
       if (quantity <= 0) continue;
       await this.stockService.consumeStock(
         tx,
@@ -314,7 +339,7 @@ export class InventoryService {
   ): Promise<{ restored: number }> {
     const plan = await this.planFor(tx, lines);
     let restored = 0;
-    for (const [ingredientId, quantity] of plan.needs) {
+    for (const [ingredientId, quantity] of orderedStockNeeds(plan.needs)) {
       restored += await this.stockService.restoreStock(
         tx,
         branchId,

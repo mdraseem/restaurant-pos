@@ -10,7 +10,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { formatCurrency } from "@/lib/format";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 import type { Portion, PortionKind } from "@/components/pos/cart-line";
@@ -52,10 +51,12 @@ function defaultSelection(item: PickerItem): Record<string, Set<string>> {
 function ModifierPickerBody({
   item,
   allowCustom,
+  formatMoney,
   onConfirm,
 }: {
   item: PickerItem;
   allowCustom: boolean;
+  formatMoney: (value: number | string) => string;
   onConfirm: (modifierIds: string[], modifierLabel: string, portion?: Portion) => void;
 }) {
   const hasPortions = item.halfPrice != null;
@@ -148,7 +149,7 @@ function ModifierPickerBody({
                   <span>{opt.label}</span>
                   {opt.kind !== "CUSTOM" && prices[opt.kind] !== "" && (
                     <span className="text-xs font-normal tabular-nums text-muted-foreground">
-                      {formatCurrency(prices[opt.kind])}
+                      {formatMoney(prices[opt.kind])}
                     </span>
                   )}
                 </button>
@@ -203,7 +204,7 @@ function ModifierPickerBody({
                     <span>{mod.name}</span>
                     {Number(mod.priceAdjustment) > 0 && (
                       <span className="text-xs text-muted-foreground">
-                        +{formatCurrency(mod.priceAdjustment)}
+                        +{formatMoney(mod.priceAdjustment)}
                       </span>
                     )}
                   </button>
@@ -227,12 +228,14 @@ export function ModifierPickerDialog({
   onOpenChange,
   onConfirm,
   allowCustom = false,
+  formatMoney,
 }: {
   item: PickerItem | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onConfirm: (modifierIds: string[], modifierLabel: string, portion?: Portion) => void;
   allowCustom?: boolean;
+  formatMoney: (value: number | string) => string;
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -242,6 +245,7 @@ export function ModifierPickerDialog({
             key={item.id}
             item={item}
             allowCustom={allowCustom}
+            formatMoney={formatMoney}
             onConfirm={(modifierIds, label, portion) => {
               onConfirm(modifierIds, label, portion);
               onOpenChange(false);

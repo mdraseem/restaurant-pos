@@ -16,12 +16,14 @@ import type {
 } from '@nodedr-restaurant/types';
 import { PrismaService } from '../../prisma/prisma.service';
 import { RealtimeGateway } from '../../realtime/realtime.gateway';
+import { FloorLayoutService } from './floor-layout.service';
 
 @Injectable()
 export class TablesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly realtime: RealtimeGateway,
+    private readonly floorLayouts: FloorLayoutService,
   ) {}
 
   listFloors(branchId: string) {
@@ -45,14 +47,19 @@ export class TablesService {
     return this.prisma.floor.update({ where: { id }, data: dto });
   }
 
-  async createTable(branchId: string, dto: TableDto) {
+  async createTable(branchId: string, dto: TableDto, userId?: string) {
     await this.assertFloorInBranch(branchId, dto.floorId);
-    const table = await this.prisma.table.create({ data: dto });
+    const { table, revision } = await this.prisma.$transaction(async (tx) => {
+      const table = await tx.table.create({ data: dto });
+      const revision = await this.floorLayouts.advanceForTableGeometry(tx, branchId, dto.floorId, userId, { source: 'table.create', tableIds: [table.id] });
+      return { table, revision };
+    });
     this.realtime.emitToBranch(branchId, 'table.updated', table);
+    this.floorLayouts.emitUpdated(branchId, dto.floorId, revision);
     return table;
   }
 
-  async createTables(branchId: string, dto: BulkTableCreateDto) {
+  async createTables(branchId: string, dto: BulkTableCreateDto, userId?: string) {
     await this.assertFloorInBranch(branchId, dto.floorId);
 
     const numbers = dto.numbers.map((n) => n.trim()).filter(Boolean);
@@ -76,9 +83,9 @@ export class TablesService {
       );
     }
 
-    const tables = await this.prisma.$transaction(
-      numbers.map((number, index) =>
-        this.prisma.table.create({
+    const { tables, revision } = await this.prisma.$transaction(async (tx) => {
+      const tables = await Promise.all(numbers.map((number, index) =>
+        tx.table.create({
           data: {
             floorId: dto.floorId,
             number,
@@ -89,25 +96,36 @@ export class TablesService {
             posY: 20 + Math.floor(index / 5) * 100,
           },
         }),
-      ),
-    );
+      ));
+      const revision = await this.floorLayouts.advanceForTableGeometry(tx, branchId, dto.floorId, userId, { source: 'table.bulk_create', tableIds: tables.map((table) => table.id) });
+      return { tables, revision };
+    });
     tables.forEach((table) =>
       this.realtime.emitToBranch(branchId, 'table.updated', table),
     );
+    this.floorLayouts.emitUpdated(branchId, dto.floorId, revision);
     return tables;
   }
 
-  async updateTable(branchId: string, id: string, dto: TableUpdateDto) {
+  async updateTable(branchId: string, id: string, dto: TableUpdateDto, userId?: string) {
     await this.assertTableInBranch(branchId, id);
-    const table = await this.prisma.table.update({ where: { id }, data: dto });
+    const geometryChanged = this.floorLayouts.affectsGeometry(dto);
+    const result = await this.prisma.$transaction(async (tx) => {
+      const existing = await tx.table.findUniqueOrThrow({ where: { id }, select: { floorId: true } });
+      const table = await tx.table.update({ where: { id }, data: dto });
+      const revision = geometryChanged ? await this.floorLayouts.advanceForTableGeometry(tx, branchId, existing.floorId, userId, { source: 'table.update', tableIds: [id] }) : null;
+      return { table, floorId: existing.floorId, revision };
+    });
+    const table = result.table;
     this.realtime.emitToBranch(branchId, 'table.updated', table);
+    if (result.revision !== null) this.floorLayouts.emitUpdated(branchId, result.floorId, result.revision);
     return table;
   }
 
-  async updateTableLayout(branchId: string, updates: TableLayoutUpdateDto[]) {
+  async updateTableLayout(branchId: string, updates: TableLayoutUpdateDto[], userId?: string) {
     const owned = await this.prisma.table.findMany({
       where: { id: { in: updates.map((u) => u.id) }, floor: { branchId } },
-      select: { id: true },
+      select: { id: true, floorId: true },
     });
     if (owned.length !== updates.length) {
       throw new BadRequestException(
@@ -115,12 +133,13 @@ export class TablesService {
       );
     }
 
-    const results = await this.prisma.$transaction(
-      updates.map(({ id, ...rest }) =>
-        this.prisma.table.update({ where: { id }, data: rest }),
-      ),
-    );
+    const { results, revisions } = await this.prisma.$transaction(async (tx) => {
+      const results = await Promise.all(updates.map(({ id, ...rest }) => tx.table.update({ where: { id }, data: rest })));
+      const revisions = await Promise.all([...new Set(owned.map((table) => table.floorId))].map(async (floorId) => ({ floorId, revision: await this.floorLayouts.advanceForTableGeometry(tx, branchId, floorId, userId, { source: 'table.layout', tableIds: owned.filter((table) => table.floorId === floorId).map((table) => table.id) }) })));
+      return { results, revisions };
+    });
     this.realtime.emitToBranch(branchId, 'table.layout.updated', results);
+    revisions.forEach(({ floorId, revision }) => this.floorLayouts.emitUpdated(branchId, floorId, revision));
     return results;
   }
 
@@ -157,10 +176,16 @@ export class TablesService {
     return table;
   }
 
-  async deleteTable(branchId: string, id: string) {
+  async deleteTable(branchId: string, id: string, userId?: string) {
     await this.assertTableInBranch(branchId, id);
-    await this.prisma.table.delete({ where: { id } });
+    const { floorId, revision } = await this.prisma.$transaction(async (tx) => {
+      const table = await tx.table.findUniqueOrThrow({ where: { id }, select: { floorId: true } });
+      await tx.table.delete({ where: { id } });
+      const revision = await this.floorLayouts.advanceForTableGeometry(tx, branchId, table.floorId, userId, { source: 'table.delete', tableIds: [id] });
+      return { floorId: table.floorId, revision };
+    });
     this.realtime.emitToBranch(branchId, 'table.deleted', { id });
+    this.floorLayouts.emitUpdated(branchId, floorId, revision);
     return { ok: true };
   }
 

@@ -40,8 +40,11 @@ export interface RecordAuditLogInput {
 export class AuditService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async record(input: RecordAuditLogInput): Promise<void> {
-    await this.prisma.auditLog.create({
+  async record(
+    input: RecordAuditLogInput,
+    tx?: Prisma.TransactionClient,
+  ): Promise<void> {
+    await (tx ?? this.prisma).auditLog.create({
       data: {
         userId: input.userId ?? null,
         action: input.action,

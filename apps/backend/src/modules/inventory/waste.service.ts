@@ -1,6 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import type { WasteLogDto } from '@nodedr-restaurant/types';
 import { PrismaService } from '../../prisma/prisma.service';
+import { lockBranchRestaurantFinancialState } from '../../common/financial/restaurant-coordination';
 import { StockService } from './stock.service';
 
 @Injectable()
@@ -33,6 +34,11 @@ export class WasteService {
     if (!ingredient) throw new NotFoundException('Ingredient not found');
 
     return this.prisma.$transaction(async (tx) => {
+      await lockBranchRestaurantFinancialState(tx, branchId);
+      const current = await tx.ingredient.findFirst({
+        where: { id: dto.ingredientId, branchId },
+      });
+      if (!current) throw new NotFoundException('Ingredient not found');
       const portions = await this.stockService.consumeStock(
         tx,
         branchId,

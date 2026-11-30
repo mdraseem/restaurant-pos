@@ -6,7 +6,7 @@ import { QueryError } from "@/components/ui/query-error";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ResponsiveTabs } from "@/components/ui/nav-picker";
 import { useCategories, useMenuItems, type MenuItem } from "@/hooks/use-menu";
-import { formatCurrency } from "@/lib/format";
+import { useMoney } from "@/hooks/use-money";
 import { cn } from "@/lib/utils";
 
 export function ProductGrid({
@@ -16,6 +16,7 @@ export function ProductGrid({
   branchId: string | null;
   onSelect: (item: MenuItem) => void;
 }) {
+  const formatCurrency = useMoney();
   const { data: categories } = useCategories(branchId);
   const [activeCategoryId, setActiveCategoryId] = useState<string | undefined>(undefined);
   const [search, setSearch] = useState("");
@@ -29,7 +30,7 @@ export function ProductGrid({
         placeholder="Search menu…"
         value={search}
         onChange={(e) => setSearch(e.target.value)}
-        className="h-11"
+        className="h-12 border-[var(--kitchnlive-border)] bg-[var(--kitchnlive-cream)]/70 text-[var(--kitchnlive-ink)] placeholder:text-[var(--kitchnlive-muted)] focus-visible:ring-[var(--kitchnlive-green)] dark:border-[#31534a] dark:bg-[#183b35]/70 dark:text-[var(--kitchnlive-cream)]"
       />
 
       {categories && categories.length > 0 && (
@@ -48,7 +49,7 @@ export function ProductGrid({
       {categories && categories.length > 0 && (
         <nav
           aria-label="Category"
-          className="hidden w-52 shrink-0 flex-col gap-1 overflow-y-auto border-r border-border pr-3 lg:flex xl:w-60"
+          className="hidden w-52 shrink-0 flex-col gap-1 overflow-y-auto border-r border-[var(--kitchnlive-border)] pr-3 lg:flex dark:border-[#31534a] xl:w-60"
         >
           {[{ id: undefined as string | undefined, name: "All", count: undefined as number | undefined }, ...categories.map((c) => ({ id: c.id as string | undefined, name: c.name, count: c._count.items as number | undefined }))].map((c) => {
             const active = c.id === activeCategoryId;
@@ -59,10 +60,10 @@ export function ProductGrid({
                 aria-current={active ? "true" : undefined}
                 onClick={() => setActiveCategoryId(c.id)}
                 className={cn(
-                  "flex min-h-10 items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-sm transition-colors",
+                  "flex min-h-11 items-center justify-between gap-2 rounded-[var(--kitchnlive-radius-sm)] px-3 py-2 text-left text-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--kitchnlive-green)]",
                   active
-                    ? "bg-primary font-semibold text-primary-foreground shadow-sm"
-                    : "font-medium text-foreground hover:bg-secondary",
+                    ? "bg-[var(--kitchnlive-green)] font-semibold text-[var(--kitchnlive-cream)] shadow-sm"
+                    : "font-medium text-[var(--kitchnlive-ink)] hover:bg-[var(--kitchnlive-paper)] dark:text-[var(--kitchnlive-cream)] dark:hover:bg-[#183b35]",
                 )}
               >
                 <span className="min-w-0 [overflow-wrap:anywhere] leading-tight" title={c.name}>
@@ -91,16 +92,16 @@ export function ProductGrid({
             type="button"
             title={item.name}
             onClick={() => onSelect(item)}
-            className="flex min-h-24 min-w-0 flex-col items-start gap-2 rounded-2xl border border-border bg-card p-3 text-left sm:p-4 shadow-sm transition-all hover:-translate-y-0.5 hover:shadow-md active:scale-[0.97] active:translate-y-0 lg:min-h-32 lg:justify-between lg:p-4 lg:hover:border-primary/50"
+            className="flex min-h-28 min-w-0 flex-col items-start gap-2 rounded-[var(--kitchnlive-radius)] border border-[var(--kitchnlive-border)] bg-[var(--kitchnlive-cream)] p-3 text-left sm:p-4 shadow-sm transition-all hover:-translate-y-0.5 hover:border-[var(--kitchnlive-green)]/50 hover:shadow-[0_10px_24px_rgb(16_37_33_/_10%)] active:scale-[0.97] active:translate-y-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--kitchnlive-green)] dark:border-[#31534a] dark:bg-[#183b35] lg:min-h-32 lg:justify-between lg:p-4"
           >
             <span
               className={`h-2.5 w-2.5 rounded-full ${item.isVeg ? "bg-success" : "bg-destructive"}`}
             />
-            <span className="line-clamp-3 w-full min-w-0 [overflow-wrap:anywhere] text-sm font-medium leading-tight text-foreground lg:text-[15px]">
+            <span className="line-clamp-3 w-full min-w-0 [overflow-wrap:anywhere] text-sm font-semibold leading-tight text-[var(--kitchnlive-ink)] dark:text-[var(--kitchnlive-cream)] lg:text-[15px]">
               {item.name}
             </span>
             <span className="flex w-full items-baseline justify-between gap-2">
-              <span className="text-sm font-semibold tabular-nums text-foreground lg:text-base">
+              <span className="text-sm font-semibold tabular-nums text-[var(--kitchnlive-green)] dark:text-[var(--kitchnlive-lime)] lg:text-base">
                 {formatCurrency(item.price)}
               </span>
               {item.halfPrice != null && (

@@ -7,6 +7,7 @@ import {
 import type { Prisma } from '@prisma/client';
 import type { IssueGiftCardDto } from '@nodedr-restaurant/types';
 import { PrismaService } from '../../prisma/prisma.service';
+import { lockBranchRestaurantFinancialState } from '../../common/financial/restaurant-coordination';
 import { round2 } from '../orders/pricing';
 
 @Injectable()
@@ -21,29 +22,32 @@ export class GiftCardsService {
   }
 
   async issue(branchId: string, dto: IssueGiftCardDto) {
-    // A client-supplied customerId from another branch/restaurant must
-    // never be trusted directly — without this check, a gift card issued
-    // by this branch could be linked to a foreign tenant's customer record.
-    if (dto.customerId) {
-      const customer = await this.prisma.customer.findFirst({
-        where: { id: dto.customerId, branchId },
-        select: { id: true },
-      });
-      if (!customer) {
-        throw new BadRequestException('Customer is invalid for this branch');
+    return this.prisma.$transaction(async (tx) => {
+      await lockBranchRestaurantFinancialState(tx, branchId);
+      // A client-supplied customerId from another branch/restaurant must
+      // never be trusted directly — without this check, a gift card issued
+      // by this branch could be linked to a foreign tenant's customer record.
+      if (dto.customerId) {
+        const customer = await tx.customer.findFirst({
+          where: { id: dto.customerId, branchId },
+          select: { id: true },
+        });
+        if (!customer) {
+          throw new BadRequestException('Customer is invalid for this branch');
+        }
       }
-    }
 
-    const code = randomBytes(6).toString('hex').toUpperCase();
-    const value = round2(dto.initialValue);
-    return this.prisma.giftCard.create({
-      data: {
-        branchId,
-        code,
-        initialValue: value,
-        balance: value,
-        customerId: dto.customerId,
-      },
+      const code = randomBytes(6).toString('hex').toUpperCase();
+      const value = round2(dto.initialValue);
+      return tx.giftCard.create({
+        data: {
+          branchId,
+          code,
+          initialValue: value,
+          balance: value,
+          customerId: dto.customerId,
+        },
+      });
     });
   }
 

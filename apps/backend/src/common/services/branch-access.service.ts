@@ -20,4 +20,17 @@ export class BranchAccessService {
       throw new ForbiddenException('Branch not found or not accessible');
     }
   }
+
+  /**
+   * Branch-assignment scoped access for modules that handle operational or
+   * layout data. Other legacy modules retain restaurant-scoped access until
+   * their compatibility review is complete.
+   */
+  async assertAssignedAccess(userId: string, restaurantId: string, branchId: string): Promise<void> {
+    const assignment = await this.prisma.userBranch.findFirst({
+      where: { userId, branch: { id: branchId, restaurantId } },
+      select: { branchId: true },
+    });
+    if (!assignment) throw new ForbiddenException('Branch not found or not accessible');
+  }
 }

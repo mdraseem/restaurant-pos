@@ -3,7 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { useI18n } from "@/lib/i18n/context";
-import { formatCurrency } from "@/lib/format";
+import { formatMoney } from "@/lib/format";
 import { KioskApiError, kioskApi } from "@/lib/kiosk-api";
 import { toOrderItems } from "@/lib/kiosk-basket";
 import { initialKioskState, isBasketLocked, kioskReducer } from "@/lib/kiosk-flow";
@@ -51,10 +51,10 @@ export function KioskApp({ token }: { token: string }) {
         : { status: "unreachable" }
       : { status: "loading" };
 
-  const localeTag = locale === "es" ? "es-ES" : "en-GB";
   const fmt = useCallback(
-    (n: number | string) => formatCurrency(n, menu?.currency ?? "EUR", localeTag),
-    [menu?.currency, localeTag],
+    (n: number | string) =>
+      menu ? formatMoney(n, { currency: menu.currency, locale: menu.locale, country: menu.country }) : "—",
+    [menu],
   );
 
   // ---- submit ------------------------------------------------------------
@@ -228,7 +228,7 @@ export function KioskApp({ token }: { token: string }) {
         confirmation={state.confirmation}
         secondsLeft={Math.max(doneLeft, 0)}
         fmt={fmt}
-        localeTag={localeTag}
+        localeTag={menu.locale}
         online={online}
         onNewOrder={reset}
       />

@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
+import { lockRestaurantFinancialState } from '../../common/financial/restaurant-coordination';
 import { round3, round4 } from '../../common/money';
 import { StockService } from './stock.service';
 
@@ -64,6 +65,26 @@ export class TransfersService {
       throw new BadRequestException('Ingredient not found in this branch');
 
     return this.prisma.$transaction(async (tx) => {
+      await lockRestaurantFinancialState(tx, restaurantId, 'shared');
+      const [lockedFrom, lockedTo] = await Promise.all([
+        tx.branch.findFirst({
+          where: { id: fromBranchId, restaurantId },
+          select: { id: true },
+        }),
+        tx.branch.findFirst({
+          where: { id: dto.toBranchId, restaurantId, isActive: true },
+          select: { id: true },
+        }),
+      ]);
+      if (!lockedFrom || !lockedTo)
+        throw new BadRequestException(
+          'Both branches must belong to this restaurant',
+        );
+      const source = await tx.ingredient.findFirst({
+        where: { id: dto.ingredientId, branchId: fromBranchId },
+      });
+      if (!source)
+        throw new BadRequestException('Ingredient not found in this branch');
       const portions = await this.stock.consumeStock(
         tx,
         fromBranchId,

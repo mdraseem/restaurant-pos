@@ -6,6 +6,7 @@ import {
 import type { Prisma } from '@prisma/client';
 import type { GoodsReceiptDto } from '@nodedr-restaurant/types';
 import { PrismaService } from '../../prisma/prisma.service';
+import { lockBranchRestaurantFinancialState } from '../../common/financial/restaurant-coordination';
 import { round3, round4 } from '../../common/money';
 
 type PurchaseOrderWithItems = Prisma.PurchaseOrderGetPayload<{
@@ -53,60 +54,68 @@ export class GoodsReceiptsService {
     userId: string,
     dto: GoodsReceiptDto,
   ) {
-    const supplier = await this.prisma.supplier.findFirst({
-      where: { id: dto.supplierId, branchId },
-    });
-    if (!supplier)
-      throw new BadRequestException('Supplier not found in this branch');
-
-    let purchaseOrder: PurchaseOrderWithItems | null = null;
-    if (dto.purchaseOrderId) {
-      purchaseOrder = await this.prisma.purchaseOrder.findFirst({
-        where: { id: dto.purchaseOrderId, branchId },
-        include: { items: true },
+    return this.prisma.$transaction(async (tx) => {
+      await lockBranchRestaurantFinancialState(tx, branchId);
+      // Serialize receipt numbering and receipt updates for this branch.
+      await tx.$queryRaw`SELECT "id" FROM "branches" WHERE "id" = ${branchId} FOR UPDATE`;
+      const supplier = await tx.supplier.findFirst({
+        where: { id: dto.supplierId, branchId },
       });
-      if (!purchaseOrder)
-        throw new BadRequestException(
-          'Purchase order not found in this branch',
-        );
-      if (
-        purchaseOrder.status === 'CANCELLED' ||
-        purchaseOrder.status === 'RECEIVED'
-      ) {
-        throw new BadRequestException(
-          `Cannot receive against a purchase order that is already ${purchaseOrder.status}`,
-        );
-      }
-    }
+      if (!supplier)
+        throw new BadRequestException('Supplier not found in this branch');
 
-    const ingredientIds = dto.items.map((i) => i.ingredientId);
-    const ingredients = await this.prisma.ingredient.findMany({
-      where: { id: { in: ingredientIds }, branchId },
-    });
-    if (ingredients.length !== new Set(ingredientIds).size) {
-      throw new BadRequestException(
-        'One or more ingredients not found in this branch',
-      );
-    }
-
-    // purchaseOrderItemId, if provided, must belong to this PO and this ingredient.
-    if (purchaseOrder) {
-      for (const item of dto.items) {
-        if (!item.purchaseOrderItemId) continue;
-        const poItem = purchaseOrder.items.find(
-          (pi) => pi.id === item.purchaseOrderItemId,
-        );
-        if (!poItem || poItem.ingredientId !== item.ingredientId) {
+      let purchaseOrder: PurchaseOrderWithItems | null = null;
+      if (dto.purchaseOrderId) {
+        await tx.$queryRaw`SELECT "id" FROM "purchase_orders" WHERE "id" = ${dto.purchaseOrderId} AND "branchId" = ${branchId} FOR UPDATE`;
+        purchaseOrder = await tx.purchaseOrder.findFirst({
+          where: { id: dto.purchaseOrderId, branchId },
+          include: { items: true },
+        });
+        if (!purchaseOrder)
           throw new BadRequestException(
-            'purchaseOrderItemId does not match this purchase order / ingredient',
+            'Purchase order not found in this branch',
+          );
+        if (
+          purchaseOrder.status === 'CANCELLED' ||
+          purchaseOrder.status === 'RECEIVED'
+        ) {
+          throw new BadRequestException(
+            `Cannot receive against a purchase order that is already ${purchaseOrder.status}`,
           );
         }
       }
-    }
 
-    const grnNumber = await this.nextGrnNumber(branchId);
+      const ingredientIds = dto.items.map((i) => i.ingredientId);
+      for (const id of [...new Set(ingredientIds)].sort()) {
+        await tx.$queryRaw`SELECT "id" FROM "ingredients" WHERE "id" = ${id} AND "branchId" = ${branchId} FOR UPDATE`;
+      }
+      const ingredients = await tx.ingredient.findMany({
+        where: { id: { in: ingredientIds }, branchId },
+      });
+      if (ingredients.length !== new Set(ingredientIds).size) {
+        throw new BadRequestException(
+          'One or more ingredients not found in this branch',
+        );
+      }
 
-    return this.prisma.$transaction(async (tx) => {
+      // purchaseOrderItemId, if provided, must belong to this PO and this ingredient.
+      if (purchaseOrder) {
+        for (const item of dto.items) {
+          if (!item.purchaseOrderItemId) continue;
+          const poItem = purchaseOrder.items.find(
+            (pi) => pi.id === item.purchaseOrderItemId,
+          );
+          if (!poItem || poItem.ingredientId !== item.ingredientId) {
+            throw new BadRequestException(
+              'purchaseOrderItemId does not match this purchase order / ingredient',
+            );
+          }
+        }
+      }
+
+      const count = await tx.goodsReceipt.count({ where: { branchId } });
+      const grnNumber = `GRN-${String(count + 1).padStart(4, '0')}`;
+
       const grn = await tx.goodsReceipt.create({
         data: {
           branchId,
@@ -237,10 +246,5 @@ export class GoodsReceiptsService {
         include: { items: { include: { ingredient: true, stockBatch: true } } },
       });
     });
-  }
-
-  private async nextGrnNumber(branchId: string): Promise<string> {
-    const count = await this.prisma.goodsReceipt.count({ where: { branchId } });
-    return `GRN-${String(count + 1).padStart(4, '0')}`;
   }
 }

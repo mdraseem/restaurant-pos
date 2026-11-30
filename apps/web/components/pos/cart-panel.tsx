@@ -14,7 +14,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { CartLine } from "@/components/pos/cart-line";
 import { SavedAddressPicker } from "@/components/pos/saved-address-picker";
 import type { RestaurantTable } from "@/hooks/use-tables";
-import { formatCurrency } from "@/lib/format";
+import { useMoney } from "@/hooks/use-money";
 import { subtotalOf } from "@/lib/pricing-preview";
 
 export type PosOrderType = "DINE_IN" | "TAKEAWAY" | "DELIVERY";
@@ -74,6 +74,7 @@ export function CartPanel({
   /** Used to look up a returning customer's saved addresses by phone. */
   branchId?: string | null;
 }) {
+  const formatCurrency = useMoney();
   const subtotal = subtotalOf(lines.map((l) => l.unitPrice * l.quantity));
   const deliveryReady =
     orderType !== "DELIVERY" ||
@@ -202,7 +203,7 @@ export function CartPanel({
         </div>
       )}
 
-      <div className="flex-1 overflow-y-auto">
+      <div className="min-h-0 flex-1 overflow-y-auto rounded-[var(--kitchnlive-radius-sm)] border border-[var(--kitchnlive-border)] bg-[var(--kitchnlive-cream)]/45 px-3 dark:border-[#31534a] dark:bg-[#102521]/35">
         {lines.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center gap-2 text-center text-muted-foreground">
             <ShoppingCart className="h-8 w-8 opacity-40" />
@@ -213,11 +214,11 @@ export function CartPanel({
             {lines.map((line) => (
               <div key={line.key} className="flex items-start justify-between gap-3 py-3">
                 <div className="flex-1">
-                  <p className="text-sm font-medium text-foreground">{line.name}</p>
+                  <p className="text-sm font-semibold text-[var(--kitchnlive-ink)] dark:text-[var(--kitchnlive-cream)]">{line.name}</p>
                   {line.modifierLabel && (
                     <p className="text-xs text-muted-foreground">{line.modifierLabel}</p>
                   )}
-                  <p className="mt-1 text-sm font-medium tabular-nums text-foreground">
+                  <p className="mt-1 text-sm font-semibold tabular-nums text-[var(--kitchnlive-green)] dark:text-[var(--kitchnlive-lime)]">
                     {formatCurrency(line.unitPrice * line.quantity)}
                   </p>
                 </div>
@@ -225,16 +226,16 @@ export function CartPanel({
                   <Button
                     variant="outline"
                     size="icon"
-                    className="h-7 w-7"
+                    className="min-h-11 min-w-11 border-[var(--kitchnlive-border)] dark:border-[#31534a]"
                     onClick={() => onDecrement(line.key)}
                   >
                     <Minus className="h-3 w-3" />
                   </Button>
-                  <span className="w-5 text-center text-sm tabular-nums">{line.quantity}</span>
+                  <span className="w-6 text-center text-sm font-semibold tabular-nums">{line.quantity}</span>
                   <Button
                     variant="outline"
                     size="icon"
-                    className="h-7 w-7"
+                    className="min-h-11 min-w-11 border-[var(--kitchnlive-border)] dark:border-[#31534a]"
                     onClick={() => onIncrement(line.key)}
                   >
                     <Plus className="h-3 w-3" />
@@ -242,7 +243,7 @@ export function CartPanel({
                   <Button
                     variant="ghost"
                     size="icon"
-                    className="h-7 w-7 text-muted-foreground hover:text-destructive"
+                    className="min-h-11 min-w-11 text-muted-foreground hover:text-destructive"
                     onClick={() => onRemove(line.key)}
                   >
                     <Trash2 className="h-3.5 w-3.5" />
@@ -254,14 +255,14 @@ export function CartPanel({
         )}
       </div>
 
-      <div className="flex flex-col gap-3 border-t border-border pt-4">
-        <div className="flex items-center justify-between text-sm">
-          <span className="text-muted-foreground">Subtotal (incl. tax)</span>
-          <span className="font-semibold tabular-nums text-foreground">
+      <div className="flex shrink-0 flex-col gap-3 border-t border-[var(--kitchnlive-border)] bg-[var(--kitchnlive-cream)]/80 pt-4 dark:border-[#31534a] dark:bg-[#183b35]/80">
+        <div className="flex items-center justify-between rounded-[var(--kitchnlive-radius-sm)] bg-[var(--kitchnlive-paper)] px-3 py-2 text-sm dark:bg-[#102521]/60">
+          <span className="text-[var(--kitchnlive-muted)] dark:text-[#c7d3cd]">Subtotal (incl. tax)</span>
+          <span className="font-semibold tabular-nums text-[var(--kitchnlive-ink)] dark:text-[var(--kitchnlive-cream)]">
             {formatCurrency(subtotal)}
           </span>
         </div>
-        <Button className="h-11" disabled={!canSubmit} onClick={onSubmit}>
+        <Button className="min-h-12 bg-[var(--kitchnlive-green)] text-[var(--kitchnlive-cream)] hover:bg-[var(--kitchnlive-deep-green)]" disabled={!canSubmit} onClick={onSubmit}>
           {isSubmitting
             ? "Sending to kitchen…"
             : existingOrderNumber

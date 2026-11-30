@@ -13,7 +13,8 @@ import { EditBillDialog } from "@/components/orders/edit-bill-dialog";
 import { ReasonDialog } from "@/components/orders/reason-dialog";
 import { hasPermission, useCurrentUser } from "@/hooks/use-auth";
 import { useAcceptOrder, useOrder, useRejectOrder } from "@/hooks/use-orders";
-import { formatCurrency } from "@/lib/format";
+import { useMoney } from "@/hooks/use-money";
+import { formatMoney } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 const CANCEL_SOURCE_LABEL = {
@@ -34,7 +35,12 @@ export function OrderDetailDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
+  const formatActiveMoney = useMoney();
   const { data: order, isLoading } = useOrder(branchId, open ? orderId : null);
+  const formatCurrency = (amount: number | string) =>
+    order?.financialContext
+      ? formatMoney(amount, order.financialContext)
+      : formatActiveMoney(amount);
   const accept = useAcceptOrder(branchId);
   const reject = useRejectOrder(branchId);
   const { note, clear: clearNote, toast } = useNoteToast();

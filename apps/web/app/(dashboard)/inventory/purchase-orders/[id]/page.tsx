@@ -24,9 +24,10 @@ import {
   type PurchaseOrderDetail,
 } from "@/hooks/use-inventory";
 import { ApiError } from "@/lib/api";
-import { formatCurrency } from "@/lib/format";
+import { useMoney } from "@/hooks/use-money";
 
 export default function PurchaseOrderDetailPage({ params }: { params: Promise<{ id: string }> }) {
+  const formatCurrency = useMoney();
   const { id } = use(params);
   const { branchId } = useBranch();
   const { data: po, isLoading } = usePurchaseOrder(branchId, id);

@@ -13,6 +13,8 @@ import type {
 import { localDate, zonedRange } from '../../common/time';
 import { BranchTimeService } from '../../common/services/branch-time.service';
 import { PrismaService } from '../../prisma/prisma.service';
+import { lockBranchRestaurantFinancialState } from '../../common/financial/restaurant-coordination';
+import { assertUpiEligible } from '../../common/financial/upi';
 import { computePayroll, netWithAdjustments, round2 } from './payroll.calc';
 
 const dayStart = (d: string) => new Date(`${d}T00:00:00.000Z`);
@@ -179,11 +181,28 @@ export class HrService {
   }
 
   async setPay(branchId: string, userId: string, dto: StaffPayDto) {
-    await this.assertStaffInBranch(branchId, userId);
-    return this.prisma.staffPay.upsert({
-      where: { userId },
-      create: { userId, payType: dto.payType, rate: dto.rate },
-      update: { payType: dto.payType, rate: dto.rate },
+    return this.prisma.$transaction(async (tx) => {
+      await lockBranchRestaurantFinancialState(tx, branchId);
+      const branch = await tx.branch.findUniqueOrThrow({
+        where: { id: branchId },
+        select: { restaurantId: true },
+      });
+      const link = await tx.userBranch.findFirst({
+        where: {
+          branchId,
+          userId,
+          user: { isActive: true, restaurantId: branch.restaurantId },
+        },
+      });
+      if (!link)
+        throw new BadRequestException(
+          'That staff member is not in this branch',
+        );
+      return tx.staffPay.upsert({
+        where: { userId },
+        create: { userId, payType: dto.payType, rate: dto.rate },
+        update: { payType: dto.payType, rate: dto.rate },
+      });
     });
   }
 
@@ -210,98 +229,110 @@ export class HrService {
 
   /** Builds a DRAFT run from clock-in/out hours, pay profiles, leave and tips. */
   async createRun(branchId: string, periodStart: string, periodEnd: string) {
-    const overlap = await this.prisma.payrollRun.findFirst({
-      where: {
-        branchId,
-        periodStart: { lte: dayStart(periodEnd) },
-        periodEnd: { gte: dayStart(periodStart) },
-      },
-    });
-    if (overlap)
-      throw new BadRequestException(
-        'A payroll run already covers part of this period',
-      );
-
-    const from = dayStart(periodStart); // date columns (leave, payroll period)
-    const tz = await this.time.tzForBranch(branchId);
-    const zoned = zonedRange(periodStart, periodEnd, tz);
-
-    const links = await this.prisma.userBranch.findMany({
-      where: {
-        branchId,
-        user: { isActive: true, payProfile: { isNot: null } },
-      },
-      include: { user: { select: { id: true, payProfile: true } } },
-    });
-    if (links.length === 0)
-      throw new BadRequestException(
-        'Set a pay rate for at least one staff member first',
-      );
-
-    const records = await this.prisma.attendance.findMany({
-      where: {
-        branchId,
-        clockOutAt: { not: null, gt: zoned.gte },
-        clockInAt: { lt: zoned.lt },
-      },
-    });
-    const hours = new Map<string, number>();
-    for (const r of records) {
-      const start = Math.max(r.clockInAt.getTime(), zoned.gte.getTime());
-      const end = Math.min(r.clockOutAt!.getTime(), zoned.lt.getTime());
-      if (end > start)
-        hours.set(
-          r.userId,
-          (hours.get(r.userId) ?? 0) + (end - start) / 3_600_000,
-        );
-    }
-
-    const leaves = await this.prisma.leaveRequest.findMany({
-      where: {
-        branchId,
-        status: 'APPROVED',
-        type: 'UNPAID',
-        startDate: { lte: dayStart(periodEnd) },
-        endDate: { gte: from },
-      },
-    });
-    const unpaidDays = new Map<string, number>();
-    for (const l of leaves) {
-      const s = Math.max(l.startDate.getTime(), from.getTime());
-      const e = Math.min(l.endDate.getTime(), dayStart(periodEnd).getTime());
-      if (e >= s)
-        unpaidDays.set(
-          l.userId,
-          (unpaidDays.get(l.userId) ?? 0) +
-            Math.round((e - s) / 86_400_000) +
-            1,
-        );
-    }
-
-    const tips = await this.prisma.order.aggregate({
-      where: { branchId, status: 'PAID', billedAt: zoned },
-      _sum: { tipAmount: true },
-    });
-    const tipPool = round2(Number(tips._sum.tipAmount ?? 0));
-
-    const lines = computePayroll(
-      periodStart,
-      periodEnd,
-      tipPool,
-      links.map((l) => ({
-        userId: l.user.id,
-        payType: l.user.payProfile!.payType,
-        rate: Number(l.user.payProfile!.rate),
-        hoursWorked: hours.get(l.user.id) ?? 0,
-        unpaidLeaveDays: unpaidDays.get(l.user.id) ?? 0,
-      })),
-    );
-
-    // The overlap check above is a read followed by a write, so two requests
-    // for the same period could both pass it. Serialise runs per branch and
-    // check again inside the lock so a period is only ever paid for once.
     return this.prisma.$transaction(async (tx) => {
+      await lockBranchRestaurantFinancialState(tx, branchId);
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'payroll:' + branchId}))`;
+      const overlap = await tx.payrollRun.findFirst({
+        where: {
+          branchId,
+          periodStart: { lte: dayStart(periodEnd) },
+          periodEnd: { gte: dayStart(periodStart) },
+        },
+      });
+      if (overlap)
+        throw new BadRequestException(
+          'A payroll run already covers part of this period',
+        );
+
+      const from = dayStart(periodStart); // date columns (leave, payroll period)
+      const branch = await tx.branch.findUniqueOrThrow({
+        where: { id: branchId },
+        select: {
+          restaurantId: true,
+          restaurant: { select: { timezone: true } },
+        },
+      });
+      const tz = branch.restaurant.timezone ?? 'Asia/Kolkata';
+      const zoned = zonedRange(periodStart, periodEnd, tz);
+
+      const links = await tx.userBranch.findMany({
+        where: {
+          branchId,
+          user: {
+            isActive: true,
+            restaurantId: branch.restaurantId,
+            payProfile: { isNot: null },
+          },
+        },
+        include: { user: { select: { id: true, payProfile: true } } },
+      });
+      if (links.length === 0)
+        throw new BadRequestException(
+          'Set a pay rate for at least one staff member first',
+        );
+
+      const records = await tx.attendance.findMany({
+        where: {
+          branchId,
+          clockOutAt: { not: null, gt: zoned.gte },
+          clockInAt: { lt: zoned.lt },
+        },
+      });
+      const hours = new Map<string, number>();
+      for (const r of records) {
+        const start = Math.max(r.clockInAt.getTime(), zoned.gte.getTime());
+        const end = Math.min(r.clockOutAt!.getTime(), zoned.lt.getTime());
+        if (end > start)
+          hours.set(
+            r.userId,
+            (hours.get(r.userId) ?? 0) + (end - start) / 3_600_000,
+          );
+      }
+
+      const leaves = await tx.leaveRequest.findMany({
+        where: {
+          branchId,
+          status: 'APPROVED',
+          type: 'UNPAID',
+          startDate: { lte: dayStart(periodEnd) },
+          endDate: { gte: from },
+        },
+      });
+      const unpaidDays = new Map<string, number>();
+      for (const l of leaves) {
+        const s = Math.max(l.startDate.getTime(), from.getTime());
+        const e = Math.min(l.endDate.getTime(), dayStart(periodEnd).getTime());
+        if (e >= s)
+          unpaidDays.set(
+            l.userId,
+            (unpaidDays.get(l.userId) ?? 0) +
+              Math.round((e - s) / 86_400_000) +
+              1,
+          );
+      }
+
+      const tips = await tx.order.aggregate({
+        where: { branchId, status: 'PAID', billedAt: zoned },
+        _sum: { tipAmount: true },
+      });
+      const tipPool = round2(Number(tips._sum.tipAmount ?? 0));
+
+      const lines = computePayroll(
+        periodStart,
+        periodEnd,
+        tipPool,
+        links.map((l) => ({
+          userId: l.user.id,
+          payType: l.user.payProfile!.payType,
+          rate: Number(l.user.payProfile!.rate),
+          hoursWorked: hours.get(l.user.id) ?? 0,
+          unpaidLeaveDays: unpaidDays.get(l.user.id) ?? 0,
+        })),
+      );
+
+      // The overlap check above is a read followed by a write, so two requests
+      // for the same period could both pass it. Serialise runs per branch and
+      // check again inside the lock so a period is only ever paid for once.
       const again = await tx.payrollRun.findFirst({
         where: {
           branchId,
@@ -340,6 +371,7 @@ export class HrService {
     dto: PayrollLineAdjustDto,
   ) {
     return this.prisma.$transaction(async (tx) => {
+      await lockBranchRestaurantFinancialState(tx, branchId);
       const run = await tx.payrollRun.findFirst({
         where: { id: runId, branchId },
       });
@@ -404,15 +436,19 @@ export class HrService {
     userId: string,
     dto: PayrollPayDto,
   ) {
-    const res = await this.prisma.payrollRun.updateMany({
-      where: { id, branchId, status: 'FINALIZED' },
-      data: {
-        status: 'PAID',
-        paidAt: new Date(),
-        paidById: userId,
-        paymentMethod: dto.method,
-        paymentRef: dto.reference || null,
-      },
+    const res = await this.prisma.$transaction(async (tx) => {
+      await lockBranchRestaurantFinancialState(tx, branchId);
+      if (dto.method === 'UPI') await assertUpiEligible(tx, branchId);
+      return tx.payrollRun.updateMany({
+        where: { id, branchId, status: 'FINALIZED' },
+        data: {
+          status: 'PAID',
+          paidAt: new Date(),
+          paidById: userId,
+          paymentMethod: dto.method,
+          paymentRef: dto.reference || null,
+        },
+      });
     });
     if (res.count === 0) {
       const run = await this.prisma.payrollRun.findFirst({
@@ -469,22 +505,30 @@ export class HrService {
   }
 
   async finalizeRun(branchId: string, id: string) {
-    const run = await this.getRun(branchId, id);
-    if (run.status !== 'DRAFT')
-      throw new BadRequestException('Already finalized');
-    return this.prisma.payrollRun.update({
-      where: { id },
-      data: { status: 'FINALIZED', finalizedAt: new Date() },
+    return this.prisma.$transaction(async (tx) => {
+      await lockBranchRestaurantFinancialState(tx, branchId);
+      const run = await tx.payrollRun.findFirst({ where: { id, branchId } });
+      if (!run) throw new NotFoundException('Payroll run not found');
+      if (run.status !== 'DRAFT')
+        throw new BadRequestException('Already finalized');
+      return tx.payrollRun.update({
+        where: { id },
+        data: { status: 'FINALIZED', finalizedAt: new Date() },
+      });
     });
   }
 
   async deleteRun(branchId: string, id: string) {
-    const run = await this.getRun(branchId, id);
-    if (run.status !== 'DRAFT')
-      throw new BadRequestException(
-        'A finalized payroll run cannot be deleted',
-      );
-    await this.prisma.payrollRun.delete({ where: { id } });
+    await this.prisma.$transaction(async (tx) => {
+      await lockBranchRestaurantFinancialState(tx, branchId);
+      const run = await tx.payrollRun.findFirst({ where: { id, branchId } });
+      if (!run) throw new NotFoundException('Payroll run not found');
+      if (run.status !== 'DRAFT')
+        throw new BadRequestException(
+          'A finalized payroll run cannot be deleted',
+        );
+      await tx.payrollRun.delete({ where: { id } });
+    });
     return { ok: true };
   }
 

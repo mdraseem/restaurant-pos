@@ -26,7 +26,7 @@ export function IncomingOrderCard({ order, branchId }: { order: IncomingOrder; b
   const who = order.guestName || order.customer?.name || null;
 
   return (
-    <Card className="flex w-[22rem] max-w-full shrink-0 flex-col gap-3 border-primary p-4 ring-2 ring-primary/30">
+    <Card className="flex w-[22rem] max-w-full shrink-0 flex-col gap-3 border-[var(--kitchnlive-green)] bg-[color-mix(in_srgb,var(--kitchnlive-cream),var(--card)_68%)] p-4 ring-2 ring-[color-mix(in_srgb,var(--kitchnlive-lime),transparent_55%)]">
       <StatusNote note={note} onClear={clear} />
       <ReasonDialog
         open={declineOpen}
@@ -40,7 +40,7 @@ export function IncomingOrderCard({ order, branchId }: { order: IncomingOrder; b
       />
       <div className="flex items-start justify-between gap-2">
         <div>
-          <p className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
+          <p className="flex items-center gap-1.5 font-kitchnlive-mono text-base font-semibold text-foreground">
             #{order.orderNumber}
             {order.channel === "ONLINE" && <Globe className="h-3.5 w-3.5 text-muted-foreground" aria-label="Online order" />}
           </p>

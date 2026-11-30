@@ -16,7 +16,7 @@ import {
 } from "@/components/ui/table";
 import { useBranch } from "@/hooks/use-branch";
 import { usePurchaseOrders, type PurchaseOrder } from "@/hooks/use-inventory";
-import { formatCurrency } from "@/lib/format";
+import { useMoney } from "@/hooks/use-money";
 
 const STATUS_VARIANT: Record<PurchaseOrder["status"], "default" | "secondary" | "outline" | "destructive"> = {
   DRAFT: "secondary",
@@ -27,6 +27,7 @@ const STATUS_VARIANT: Record<PurchaseOrder["status"], "default" | "secondary" | 
 };
 
 export default function PurchaseOrdersPage() {
+  const formatCurrency = useMoney();
   const { branchId } = useBranch();
   const { data: orders, isLoading } = usePurchaseOrders(branchId);
 

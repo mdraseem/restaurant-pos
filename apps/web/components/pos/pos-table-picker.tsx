@@ -12,11 +12,11 @@ import type { Floor, RestaurantTable } from "@/hooks/use-tables";
 import { cn } from "@/lib/utils";
 
 const STATUS_STYLES: Record<TableStatusDto, string> = {
-  AVAILABLE: "bg-success/10 border-success/30 text-success hover:bg-success/15",
-  OCCUPIED: "bg-primary/10 border-primary/30 text-primary hover:bg-primary/15",
-  RESERVED: "bg-warning/10 border-warning/30 text-warning hover:bg-warning/15",
-  CLEANING: "bg-muted border-border text-muted-foreground",
-  OUT_OF_SERVICE: "bg-muted border-border text-muted-foreground opacity-50",
+  AVAILABLE: "border-[var(--kitchnlive-green)]/40 bg-[var(--kitchnlive-green)]/12 text-[var(--kitchnlive-green)] hover:bg-[var(--kitchnlive-green)]/18",
+  OCCUPIED: "border-[var(--kitchnlive-coral)]/50 bg-[var(--kitchnlive-coral)]/12 text-[#b85c3d] hover:bg-[var(--kitchnlive-coral)]/18 dark:text-[#f1a487]",
+  RESERVED: "border-[var(--kitchnlive-lime)]/50 bg-[var(--kitchnlive-lime)]/15 text-[var(--kitchnlive-deep-green)] hover:bg-[var(--kitchnlive-lime)]/20 dark:text-[var(--kitchnlive-lime)]",
+  CLEANING: "border-[var(--kitchnlive-border)] bg-[var(--kitchnlive-paper)] text-[var(--kitchnlive-muted)] dark:border-[#31534a] dark:bg-[#183b35]",
+  OUT_OF_SERVICE: "border-[var(--kitchnlive-border)] bg-[var(--kitchnlive-paper)] text-[var(--kitchnlive-muted)] opacity-50 dark:border-[#31534a] dark:bg-[#183b35]",
 };
 
 const STATUS_LABEL: Record<TableStatusDto, string> = {
@@ -97,7 +97,7 @@ export function PosTablePicker({
               title={STATUS_LABEL[table.status]}
               onClick={() => onSelect(table)}
               className={cn(
-                "flex h-28 flex-col items-center justify-center gap-1 rounded-2xl border-2 p-3 text-xs font-medium shadow-sm transition-transform lg:h-36 lg:gap-1.5",
+                "flex h-28 flex-col items-center justify-center gap-1 rounded-[var(--kitchnlive-radius)] border-2 p-3 text-xs font-medium shadow-sm transition-transform focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--kitchnlive-lime)] lg:h-36 lg:gap-1.5",
                 clickable && "cursor-pointer hover:scale-[1.03] hover:shadow-md",
                 !clickable && "cursor-not-allowed",
                 STATUS_STYLES[table.status],
@@ -125,11 +125,11 @@ export function PosTablePicker({
         )}
       </div>
 
-      <div className="flex flex-wrap gap-4 text-xs text-muted-foreground lg:border-t lg:border-border lg:pt-3">
-        <Legend color="bg-success" label="Available" />
-        <Legend color="bg-primary" label="Occupied" />
-        <Legend color="bg-warning" label="Reserved" />
-        <Legend color="bg-muted-foreground" label="Cleaning / out of service" />
+      <div className="flex flex-wrap gap-4 rounded-[var(--kitchnlive-radius-sm)] border border-[var(--kitchnlive-border)] bg-[var(--kitchnlive-paper)]/60 px-3 py-2 text-xs text-[var(--kitchnlive-muted)] dark:border-[#31534a] dark:bg-[#183b35]/60 dark:text-[#c7d3cd]">
+        <Legend color="bg-[var(--kitchnlive-green)]" label="Available" />
+        <Legend color="bg-[var(--kitchnlive-coral)]" label="Occupied" />
+        <Legend color="bg-[var(--kitchnlive-lime)]" label="Reserved" />
+        <Legend color="bg-[var(--kitchnlive-muted)]" label="Cleaning / out of service" />
       </div>
     </div>
   );

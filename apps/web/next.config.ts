@@ -23,6 +23,10 @@ const SECURITY_HEADERS = [
 
 const nextConfig: NextConfig = {
   output: "standalone",
+  // Next's development server validates HMR/font requests by Origin. Keep
+  // loopback access explicit for local POS browser acceptance without
+  // weakening the production API proxy or response headers.
+  allowedDevOrigins: ["localhost", "127.0.0.1"],
   images: {
     // The backend's upload folder (proxied through /api) plus the app's own
     // static images. Deliberately not "/**": that would let the optimizer fetch
@@ -31,6 +35,7 @@ const nextConfig: NextConfig = {
       { pathname: "/api/uploads/**" },
       { pathname: "/logo.png" },
       { pathname: "/brand-lockup.png" },
+      { pathname: "/brand/**" },
       { pathname: "/screenshots/**" },
       { pathname: "/icons/**" },
     ],

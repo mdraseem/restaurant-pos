@@ -10,6 +10,7 @@ generator client {
 datasource db {
   provider = "postgresql"
   url      = env("DATABASE_URL")
+  shadowDatabaseUrl = env("SHADOW_DATABASE_URL")
 }
 
 // ---------------------------------------------------------------------------
@@ -40,6 +41,52 @@ enum TaxMode {
   EXCLUSIVE
 }
 
+// Versioned financial profiles are intentionally independent from Branch's
+// current tax fields. No existing branch is switched or backfilled by this
+// foundation; future fiscal workflows opt into a profile explicitly.
+enum TaxProfileRegime {
+  AU_GST
+  INDIA_GST
+  US_SALES_TAX
+  EU_VAT
+  ES_IVA
+  CUSTOM
+}
+
+enum FiscalIssuancePolicy {
+  ON_SUPPLY
+  ON_FINAL_SETTLEMENT
+  MANUAL_AUTHORIZED
+}
+
+enum OrderAdjustmentScope {
+  LINE
+  ORDER
+}
+
+enum OrderAdjustmentType {
+  DISCOUNT
+}
+
+enum OrderAdjustmentStatus {
+  ACTIVE
+  VOIDED
+}
+
+enum FiscalDocumentKind {
+  PRIMARY_SALE
+  CREDIT_NOTE
+  CORRECTION
+  REISSUE
+  PAYMENT_ACKNOWLEDGEMENT
+}
+
+enum FiscalDocumentStatus {
+  DRAFT
+  ISSUED
+  VOIDED
+}
+
 model Restaurant {
   id        String  @id @default(cuid())
   name      String
@@ -51,6 +98,9 @@ model Restaurant {
   logoUrl   String?
   currency  String  @default("INR")
   timezone  String  @default("Asia/Kolkata")
+  // Optional ISO 3166-1 alpha-2 country code for the restaurant as a whole.
+  // Existing restaurants deliberately remain unset until explicitly configured.
+  defaultCountry String?
 
   // UPI payee for the dynamic QR shown at checkout and on the customer
   // display (NPCI deep link, see apps/web/lib/upi.ts). Optional: when unset
@@ -109,6 +159,10 @@ model Branch {
   bankTransactions  BankTransaction[]
   reportSchedules   ReportSchedule[]
   cashClosings      CashClosing[]
+  cashDrawers       CashDrawer[]
+  posTerminals      PosTerminal[]
+  cashShifts        CashShift[]
+  cashMovements     CashMovement[]
   coupons           Coupon[]
   promotions        Promotion[]
   campaigns         Campaign[]
@@ -116,6 +170,9 @@ model Branch {
   documents         Document[]
   verifactuSettings VerifactuSettings?
   verifactuRecords  VerifactuRecord[]
+  orderAdjustments  OrderAdjustment[]
+  financialProfileIntents FinancialProfileCreationIntent[]
+  financialIntentGeneration Int @default(0)
 
   name      String
   address   String?
@@ -137,6 +194,7 @@ model Branch {
   taxMode   TaxMode   @default(INCLUSIVE)
   taxLabel  String?
   taxId     String?
+  financialProfileRevision Int @default(0)
 
   // Online order / table-booking handling: false = staff must accept each
   // one from the dashboard; true = accepted automatically on arrival.
@@ -192,6 +250,8 @@ model Branch {
   supplierPayments   SupplierPayment[]
   notifications      Notification[]
   integrationApiKeys IntegrationApiKey[]
+  taxProfileVersions BranchTaxProfileVersion[]
+  fiscalDocuments    FiscalDocument[]
 
   @@index([restaurantId])
   @@map("branches")
@@ -270,10 +330,14 @@ model User {
   updatedAt DateTime @updatedAt
 
   branches      UserBranch[]
+  financialProfileIntents FinancialProfileCreationIntent[]
   waiterTables  Table[]        @relation("TableWaiter")
   ordersCreated Order[]        @relation("OrderCreatedBy")
   auditLogs     AuditLog[]
   refundsIssued Refund[]
+  cashShiftsOpened CashShift[] @relation("CashShiftOpenedBy")
+  cashShiftsClosed CashShift[] @relation("CashShiftClosedBy")
+  cashMovementsCreated CashMovement[] @relation("CashMovementCreatedBy")
   notifications Notification[] @relation("NotificationRecipient")
 
   purchaseOrdersCreated PurchaseOrder[] @relation("PurchaseOrderCreatedBy")
@@ -503,9 +567,51 @@ model Floor {
   sortOrder Int    @default(0)
 
   tables Table[]
+  layout FloorLayout?
 
   @@index([branchId])
   @@map("floors")
+}
+
+enum FloorLayoutCoordinateMode {
+  LEGACY_LOGICAL
+  CALIBRATED
+}
+
+model FloorLayout {
+  id             String                    @id @default(cuid())
+  floorId        String                    @unique
+  floor          Floor                     @relation(fields: [floorId], references: [id], onDelete: Cascade)
+
+  schemaVersion  Int                       @default(1)
+  revision       Int                       @default(1)
+  coordinateMode FloorLayoutCoordinateMode @default(LEGACY_LOGICAL)
+  document       Json
+
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+  updatedByUserId String?
+
+  revisions FloorLayoutRevision[]
+
+  @@map("floor_layouts")
+}
+
+model FloorLayoutRevision {
+  id                    String      @id @default(cuid())
+  floorLayoutId         String
+  floorLayout           FloorLayout @relation(fields: [floorLayoutId], references: [id], onDelete: Cascade)
+
+  revision              Int
+  document              Json
+  tableGeometrySnapshot Json
+  changeSummary         Json?
+  actorUserId           String?
+  createdAt             DateTime    @default(now())
+
+  @@unique([floorLayoutId, revision])
+  @@index([floorLayoutId, createdAt])
+  @@map("floor_layout_revisions")
 }
 
 model Table {
@@ -1443,8 +1549,12 @@ model Order {
   payments            Payment[]
   giftCardRedemptions GiftCardRedemption[]
   refunds             Refund[]
+  financialContext    OrderFinancialContext?
+  adjustments         OrderAdjustment[]
+  fiscalDocuments     FiscalDocument[]
 
   @@unique([branchId, orderNumber])
+  @@unique([id, branchId])
   @@unique([branchId, clientRequestId])
   @@unique([branchId, externalSource, externalOrderId])
   @@index([branchId, status])
@@ -1491,6 +1601,203 @@ model OrderItemModifier {
 
   @@index([orderItemId])
   @@map("order_item_modifiers")
+}
+
+// ---------------------------------------------------------------------------
+// Additive financial foundation
+// ---------------------------------------------------------------------------
+
+// A branch profile is immutable once referenced by an order or fiscal
+// document. Updating tax settings later creates a new version instead of
+// rewriting historic financial context.
+model BranchTaxProfileVersion {
+  id                    String                @id @default(cuid())
+  branchId              String
+  branch                Branch                @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  version               Int
+  createOperationId     String?
+  createPayloadHash     String?
+  country               String
+  currency              String
+  locale                String
+  timezone              String
+  taxRegime             TaxProfileRegime
+  taxMode               TaxMode
+  taxRegistered         Boolean               @default(false)
+  taxIdentifierType     String?
+  taxIdentifier         String?
+  supplierLegalName     String?
+  supplierTradingName   String?
+  standardTaxRate       Decimal?              @db.Decimal(5, 2)
+  issuancePolicy        FiscalIssuancePolicy
+  cashRoundingEnabled   Boolean               @default(false)
+  cashRoundingIncrement Decimal?              @db.Decimal(5, 2)
+  effectiveAt           DateTime              @default(now())
+  retiredAt             DateTime?
+  createdAt             DateTime              @default(now())
+
+  financialContexts OrderFinancialContext[]
+  creationIntents FinancialProfileCreationIntent[]
+  fiscalDocuments   FiscalDocument[]
+
+  @@unique([branchId, version])
+  @@unique([branchId, createOperationId])
+  @@index([branchId, effectiveAt])
+  @@map("branch_tax_profile_versions")
+}
+
+enum FinancialProfileIntentStatus {
+  PREPARED
+  COMMITTED
+  REJECTED
+  CANCELLED
+}
+
+model FinancialProfileCreationIntent {
+  branchId          String
+  restaurantId      String
+  operationId       String
+  initiatedByUserId String
+  expectedRevision  Int
+  generation        Int
+  payloadVersion    Int @default(1)
+  payload           Json?
+  payloadHash       String
+  status            FinancialProfileIntentStatus @default(PREPARED)
+  resultProfileId   String?
+  resolutionCode    String?
+  createdAt         DateTime @default(now())
+  resolvedAt        DateTime?
+
+  branch       Branch @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  initiatedBy  User @relation(fields: [initiatedByUserId], references: [id], onDelete: Restrict)
+  resultProfile BranchTaxProfileVersion? @relation(fields: [resultProfileId], references: [id], onDelete: Restrict)
+
+  @@id([branchId, operationId])
+  @@index([initiatedByUserId, status])
+  @@map("financial_profile_creation_intents")
+}
+
+// Captures the selected immutable profile and its relevant attributes when a
+// future financial workflow creates an order context. Existing orders remain
+// untouched and deliberately have no fabricated context.
+model OrderFinancialContext {
+  id                  String                  @id @default(cuid())
+  orderId             String                  @unique
+  order               Order                   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  taxProfileVersionId String
+  taxProfileVersion   BranchTaxProfileVersion @relation(fields: [taxProfileVersionId], references: [id], onDelete: Restrict)
+  currency            String
+  locale              String
+  timezone            String
+  taxRegime           TaxProfileRegime
+  taxMode             TaxMode
+  profileSnapshot     Json
+  adjustments         OrderAdjustment[]
+  createdAt           DateTime                @default(now())
+
+  @@index([taxProfileVersionId])
+  @@unique([id, orderId])
+  @@map("order_financial_contexts")
+}
+
+// Append-only adjustment intent and its eventual allocation snapshot. The
+// implementation that applies it is deliberately deferred to a later stage.
+model OrderAdjustment {
+  id                   String                @id @default(cuid())
+  orderId              String
+  branchId             String
+  order                Order                 @relation(fields: [orderId, branchId], references: [id, branchId], onDelete: Cascade)
+  branch               Branch                @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  financialContextId   String?
+  financialContext     OrderFinancialContext? @relation(fields: [financialContextId, orderId], references: [id, orderId], onDelete: Restrict)
+  scope                OrderAdjustmentScope
+  type                 OrderAdjustmentType
+  status               OrderAdjustmentStatus @default(ACTIVE)
+  targetOrderItemId    String?
+  eligibleOrderItemIds Json?
+  requestedAmount      Decimal?               @db.Decimal(12, 2)
+  percentage           Decimal?               @db.Decimal(7, 4)
+  effectiveAmount      Decimal?               @db.Decimal(12, 2)
+  allocationSnapshot   Json?
+  reason               String?
+  requestId            String?
+  payloadHash          String
+  createdById          String?
+  createdAt            DateTime              @default(now())
+  voidedAt             DateTime?
+  voidedById           String?
+
+  @@unique([orderId, requestId])
+  @@index([orderId, status])
+  @@index([branchId, createdAt])
+  @@index([financialContextId])
+  @@map("order_adjustments")
+}
+
+// Fiscal documents and their lines are a persistence-only foundation in this
+// stage. No application code issues, renders, mutates, or uses them yet.
+model FiscalDocument {
+  id                  String               @id @default(cuid())
+  branchId            String
+  branch              Branch               @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  orderId             String
+  order               Order                @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  taxProfileVersionId String
+  taxProfileVersion   BranchTaxProfileVersion @relation(fields: [taxProfileVersionId], references: [id], onDelete: Restrict)
+  kind                FiscalDocumentKind
+  status              FiscalDocumentStatus @default(DRAFT)
+  documentSeries      String?
+  documentNumber      String?
+  issueRequestId      String?              @unique
+  parentDocumentId    String?
+  parentDocument      FiscalDocument?      @relation("FiscalDocumentLineage", fields: [parentDocumentId], references: [id], onDelete: Restrict)
+  derivedDocuments    FiscalDocument[]     @relation("FiscalDocumentLineage")
+  refundId            String?
+  refund              Refund?              @relation(fields: [refundId], references: [id], onDelete: Restrict)
+  currency            String
+  locale              String
+  timezone            String
+  taxRegime           TaxProfileRegime
+  subtotalAmount      Decimal              @db.Decimal(12, 2)
+  discountAmount      Decimal              @db.Decimal(12, 2)
+  taxAmount           Decimal              @db.Decimal(12, 2)
+  totalAmount         Decimal              @db.Decimal(12, 2)
+  headerSnapshot      Json
+  paymentSnapshot     Json?
+  issuedAt            DateTime?
+  voidedAt            DateTime?
+  createdAt           DateTime             @default(now())
+
+  lines FiscalDocumentLine[]
+
+  @@index([branchId, createdAt])
+  @@index([orderId, kind])
+  @@index([taxProfileVersionId])
+  @@index([refundId])
+  @@map("fiscal_documents")
+}
+
+model FiscalDocumentLine {
+  id                String         @id @default(cuid())
+  fiscalDocumentId  String
+  fiscalDocument    FiscalDocument @relation(fields: [fiscalDocumentId], references: [id], onDelete: Cascade)
+  lineNumber        Int
+  sourceOrderItemId String?
+  nameSnapshot      String
+  quantity          Decimal        @db.Decimal(12, 3)
+  unitPrice         Decimal        @db.Decimal(12, 2)
+  taxTreatment      String
+  taxRate           Decimal        @db.Decimal(5, 2)
+  netAmount         Decimal        @db.Decimal(12, 2)
+  taxAmount         Decimal        @db.Decimal(12, 2)
+  grossAmount       Decimal        @db.Decimal(12, 2)
+  adjustmentSnapshot Json?
+  createdAt         DateTime       @default(now())
+
+  @@unique([fiscalDocumentId, lineNumber])
+  @@index([sourceOrderItemId])
+  @@map("fiscal_document_lines")
 }
 
 // ---------------------------------------------------------------------------
@@ -1661,10 +1968,16 @@ model Payment {
   // Client-generated key for one checkout attempt, so a retried or
   // double-tapped request records its payments once.
   clientRequestId String?
+  // Canonical payment intent hash used to distinguish an exact retry from a
+  // conflicting reuse of the same client request ID.
+  payloadHash     String?
+  cashShiftId     String?
+  cashShift       CashShift? @relation(fields: [cashShiftId], references: [id], onDelete: Restrict)
   createdAt       DateTime      @default(now())
 
   @@unique([orderId, clientRequestId])
   @@index([orderId])
+  @@index([cashShiftId])
   @@map("payments")
 }
 
@@ -1676,13 +1989,21 @@ model Refund {
   amount      Decimal       @db.Decimal(12, 2)
   reason      String?
   method      PaymentMethod // how the refund was issued back to the guest
+  // Reserved for a future retry-safe refund API. Existing refunds remain
+  // unchanged and may keep this nullable compatibility field empty.
+  clientRequestId String?
   createdById String
   createdBy   User          @relation(fields: [createdById], references: [id])
+  cashShiftId String?
+  cashShift   CashShift?    @relation(fields: [cashShiftId], references: [id], onDelete: Restrict)
   createdAt   DateTime      @default(now())
 
   stockReturns OrderItemStockReturn[]
+  fiscalDocuments FiscalDocument[]
 
+  @@unique([orderId, clientRequestId])
   @@index([orderId])
+  @@index([cashShiftId])
   @@map("refunds")
 }
 
@@ -1928,6 +2249,140 @@ model Expense {
 
   @@index([branchId, spentOn])
   @@map("expenses")
+}
+
+// A named physical till belongs to one branch. terminalLabel is deliberately
+// a local label: terminals have no persisted model in the existing POS.
+model CashDrawer {
+  id            String      @id @default(cuid())
+  branchId      String
+  branch        Branch      @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  name          String
+  terminalLabel String?
+  isActive      Boolean     @default(true)
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+
+  shifts CashShift[]
+  terminals PosTerminal[]
+
+  @@unique([branchId, name])
+  @@unique([id, branchId])
+  @@index([branchId, isActive])
+  @@map("cash_drawers")
+}
+
+model PosTerminal {
+  id                 String @id @default(cuid())
+  identifier         String @unique
+  branchId           String
+  branch             Branch @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  displayName        String
+  defaultCashDrawerId String?
+  defaultCashDrawer   CashDrawer? @relation(fields: [defaultCashDrawerId, branchId], references: [id, branchId], onDelete: Restrict)
+  isActive           Boolean @default(true)
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+  enrollments        PosTerminalEnrollment[]
+
+  @@unique([id, branchId])
+  @@index([branchId, isActive])
+  @@map("pos_terminals")
+}
+
+model PosTerminalEnrollment {
+  id               String @id @default(cuid())
+  terminalId       String
+  branchId         String
+  terminal         PosTerminal @relation(fields: [terminalId, branchId], references: [id, branchId], onDelete: Cascade)
+  credentialHash   String @unique
+  workstationLabel String?
+  issuedAt         DateTime @default(now())
+  revokedAt        DateTime?
+  lastUsedAt       DateTime?
+  sessions         PosTerminalSession[]
+
+  @@index([terminalId, revokedAt])
+  @@index([branchId, revokedAt])
+  @@map("pos_terminal_enrollments")
+}
+
+model PosTerminalSession {
+  id             String @id @default(cuid())
+  enrollmentId   String
+  enrollment     PosTerminalEnrollment @relation(fields: [enrollmentId], references: [id], onDelete: Cascade)
+  tokenHash      String @unique
+  expiresAt      DateTime
+  revokedAt      DateTime?
+  createdAt      DateTime @default(now())
+  lastUsedAt     DateTime?
+
+  @@index([enrollmentId, revokedAt])
+  @@index([expiresAt])
+  @@map("pos_terminal_sessions")
+}
+
+enum CashShiftStatus {
+  OPEN
+  CLOSED
+}
+
+enum CashMovementType {
+  PAID_IN
+  PAID_OUT
+  CASH_DROP
+}
+
+// Reconciliation is drawer-scoped. The closing amounts and JSON snapshot are
+// written once at close; database triggers protect them thereafter.
+model CashShift {
+  id       String     @id @default(cuid())
+  branchId String
+  branch   Branch     @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  drawerId String
+  drawer   CashDrawer @relation(fields: [drawerId], references: [id], onDelete: Restrict)
+
+  status       CashShiftStatus @default(OPEN)
+  openingFloat Decimal         @db.Decimal(12, 2)
+  openedAt     DateTime        @default(now())
+  openedById   String
+  openedBy     User            @relation("CashShiftOpenedBy", fields: [openedById], references: [id], onDelete: Restrict)
+
+  closedAt          DateTime?
+  closedById        String?
+  closedBy          User?           @relation("CashShiftClosedBy", fields: [closedById], references: [id], onDelete: Restrict)
+  countedCash       Decimal?        @db.Decimal(12, 2)
+  expectedCash      Decimal?        @db.Decimal(12, 2)
+  variance          Decimal?        @db.Decimal(12, 2)
+  closingSnapshot   Json?
+
+  payments  Payment[]
+  refunds   Refund[]
+  movements CashMovement[]
+
+  @@index([branchId, status])
+  @@index([drawerId, status])
+  @@map("cash_shifts")
+}
+
+model CashMovement {
+  id          String           @id @default(cuid())
+  branchId    String
+  branch      Branch           @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  cashShiftId String
+  cashShift   CashShift        @relation(fields: [cashShiftId], references: [id], onDelete: Restrict)
+  type        CashMovementType
+  amount      Decimal          @db.Decimal(12, 2)
+  reason      String
+  requestId   String
+  createdById String
+  createdBy   User             @relation("CashMovementCreatedBy", fields: [createdById], references: [id], onDelete: Restrict)
+  createdAt   DateTime         @default(now())
+
+  @@unique([cashShiftId, requestId])
+  @@index([branchId, createdAt])
+  @@index([cashShiftId, createdAt])
+  @@map("cash_movements")
 }
 
 // End-of-day cash count. expectedCash = opening float + cash payments taken

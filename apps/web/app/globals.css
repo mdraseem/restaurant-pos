@@ -10,6 +10,18 @@
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
   --font-heading: var(--font-geist-sans);
+  --font-kitchnlive-sans: var(--kitchnlive-font-sans);
+  --font-kitchnlive-display: var(--kitchnlive-font-display);
+  --font-kitchnlive-mono: var(--kitchnlive-font-mono);
+  --color-kitchnlive-ink: var(--kitchnlive-ink);
+  --color-kitchnlive-deep-green: var(--kitchnlive-deep-green);
+  --color-kitchnlive-green: var(--kitchnlive-green);
+  --color-kitchnlive-lime: var(--kitchnlive-lime);
+  --color-kitchnlive-cream: var(--kitchnlive-cream);
+  --color-kitchnlive-paper: var(--kitchnlive-paper);
+  --color-kitchnlive-muted: var(--kitchnlive-muted);
+  --color-kitchnlive-border: var(--kitchnlive-border);
+  --color-kitchnlive-coral: var(--kitchnlive-coral);
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -48,6 +60,73 @@
   --radius-2xl: calc(var(--radius) * 1.8);
   --radius-3xl: calc(var(--radius) * 2.2);
   --radius-4xl: calc(var(--radius) * 2.6);
+}
+
+/*
+   Kitchnlive design foundation
+
+   These opt-in tokens intentionally do not replace the current application,
+   KDS, kiosk, or semantic status tokens. Approved surfaces can adopt them
+   incrementally without changing existing operational workflows.
+*/
+:root {
+  --kitchnlive-ink: #102521;
+  --kitchnlive-deep-green: #183b35;
+  --kitchnlive-green: #11795f;
+  --kitchnlive-lime: #b8df5b;
+  --kitchnlive-cream: #fbfaf5;
+  --kitchnlive-paper: #f2f0e8;
+  --kitchnlive-muted: #66736e;
+  --kitchnlive-border: #d8ddd6;
+  --kitchnlive-coral: #e67d5a;
+
+  --kitchnlive-radius-sm: 10px;
+  --kitchnlive-radius: 18px;
+  --kitchnlive-shadow: 0 20px 55px rgb(15 47 40 / 13%);
+  --kitchnlive-gradient-surface: linear-gradient(112deg, #f9f9f3 0%, #f3f2eb 59%, #eff4df 100%);
+  --kitchnlive-gradient-dark: linear-gradient(150deg, #163d35, #102521);
+
+  --kitchnlive-font-sans: var(--font-kitchnlive-sans-next), "Manrope", "Segoe UI", Roboto, Arial, sans-serif;
+  --kitchnlive-font-display: var(--font-kitchnlive-display-next), "Playfair Display", Georgia, serif;
+  --kitchnlive-font-mono: var(--font-kitchnlive-mono-next), "DM Mono", "SFMono-Regular", Consolas, monospace;
+}
+
+/* Auth identity is intentionally scoped: operational POS, KDS, kiosk, and
+   dashboard surfaces retain their current theme until separately approved. */
+.kitchnlive-auth .kitchnlive-auth-button {
+  background-color: var(--kitchnlive-green);
+  background-image: none;
+  box-shadow: 0 6px 14px -6px color-mix(in srgb, var(--kitchnlive-ink), transparent 45%);
+  color: var(--kitchnlive-cream);
+  font-family: var(--kitchnlive-font-sans);
+}
+
+.kitchnlive-auth .kitchnlive-auth-button:hover:not(:disabled) {
+  background-color: var(--kitchnlive-deep-green);
+}
+
+/* The staff shell adopts Kitchnlive tokens without changing the operational
+   screen theme tokens used by POS, KDS, kiosk, or existing content modules. */
+.kitchnlive-shell {
+  --sidebar: var(--kitchnlive-paper);
+  --sidebar-foreground: var(--kitchnlive-ink);
+  --sidebar-primary: var(--kitchnlive-green);
+  --sidebar-primary-foreground: var(--kitchnlive-cream);
+  --sidebar-accent: color-mix(in srgb, var(--kitchnlive-lime), transparent 72%);
+  --sidebar-accent-foreground: var(--kitchnlive-ink);
+  --sidebar-border: var(--kitchnlive-border);
+  --sidebar-ring: var(--kitchnlive-green);
+}
+
+.dark .kitchnlive-shell {
+  --sidebar: var(--kitchnlive-ink);
+  --sidebar-foreground: var(--kitchnlive-cream);
+  --sidebar-primary: var(--kitchnlive-lime);
+  --sidebar-primary-foreground: var(--kitchnlive-ink);
+  --sidebar-accent: color-mix(in srgb, var(--kitchnlive-lime), transparent 84%);
+  --sidebar-accent-foreground: var(--kitchnlive-cream);
+  --sidebar-border: color-mix(in srgb, var(--kitchnlive-cream), transparent 84%);
+  --sidebar-ring: var(--kitchnlive-lime);
 }
 
 :root {
@@ -271,6 +350,21 @@
 }
 
 @layer components {
+  /* Opt-in management surfaces: visual consistency without changing global
+     operational component behaviour or their semantic status tokens. */
+  .kitchnlive-management {
+    font-family: var(--kitchnlive-font-sans);
+  }
+  .kitchnlive-management [data-slot="card"] {
+    border-color: var(--kitchnlive-border);
+  }
+  .kitchnlive-management [data-slot="table-header"] {
+    background-color: color-mix(in srgb, var(--kitchnlive-paper), transparent 18%);
+  }
+  .kitchnlive-management input:focus-visible,
+  .kitchnlive-management [data-slot="select-trigger"]:focus-visible {
+    outline-color: var(--kitchnlive-green);
+  }
   /* The tabs bar is a fixed h-8, but touch targets inside it are forced to
      44px above — let the bar grow with them, and scroll sideways instead of
      overflowing when there are more tabs than the screen is wide. */
@@ -329,4 +423,36 @@
   [data-slot="button"] {
     transition: none !important;
   }
+}
+
+@media print {
+  @page { margin: 3mm; }
+  html, body { background: #fff !important; overflow: visible !important; }
+  body * { visibility: hidden !important; }
+  .fiscal-receipt, .fiscal-receipt * { visibility: visible !important; }
+  [data-slot="dialog-overlay"], [data-slot="dialog-close"] { display: none !important; }
+  [data-slot="dialog-content"] {
+    position: static !important;
+    transform: none !important;
+    max-height: none !important;
+    max-width: none !important;
+    overflow: visible !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    padding: 0 !important;
+  }
+  .fiscal-receipt {
+    position: absolute !important;
+    top: 0 !important;
+    left: 0 !important;
+    margin: 0 auto !important;
+    box-shadow: none !important;
+    overflow: visible !important;
+    break-inside: avoid;
+  }
+  .fiscal-receipt [class*="divide-y"] > div,
+  .fiscal-receipt dl,
+  .fiscal-receipt > div { break-inside: avoid; }
+  .fiscal-receipt[data-paper-width="58"] { width: 52mm !important; max-width: 52mm !important; }
+  .fiscal-receipt[data-paper-width="80"] { width: 74mm !important; max-width: 74mm !important; }
 }

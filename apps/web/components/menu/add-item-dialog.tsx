@@ -30,6 +30,7 @@ import {
 } from "@/hooks/use-menu";
 import { useDisplaySettings } from "@/hooks/use-settings";
 import { ApiError } from "@/lib/api";
+import { resolveTaxLabel } from "@nodedr-restaurant/types";
 
 export function AddItemDialog({
   branchId,
@@ -54,8 +55,15 @@ export function AddItemDialog({
   const { data: settings } = useDisplaySettings(branchId);
   const createItem = useCreateMenuItem(branchId);
   const uploadImage = useUploadItemImage();
-  const priceLabel =
-    settings?.branch.taxMode === "EXCLUSIVE" ? "Price (excl. tax)" : "Price (incl. tax)";
+  const taxMetadata = settings
+    ? settings.branch.financialProfile ?? {
+        taxMode: settings.branch.taxMode,
+        taxLabel: resolveTaxLabel(settings.branch.taxRegime, settings.branch.taxLabel),
+      }
+    : null;
+  const priceLabel = taxMetadata
+    ? `Price (${taxMetadata.taxMode === "EXCLUSIVE" ? "excl." : "incl."} ${taxMetadata.taxLabel})`
+    : "Price";
 
   const reset = () => {
     setName("");

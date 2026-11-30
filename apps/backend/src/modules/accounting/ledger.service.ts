@@ -4,6 +4,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
+import { lockBranchRestaurantFinancialState } from '../../common/financial/restaurant-coordination';
 import { round2 } from '../../common/money';
 
 const MONTH = /^\d{4}-(0[1-9]|1[0-2])$/;
@@ -115,19 +116,25 @@ export class LedgerService {
       throw new BadRequestException('Month must look like 2026-10');
     const category = dto.category.trim();
     if (!category) throw new BadRequestException('Category is required');
-    return this.prisma.budget.upsert({
-      where: {
-        branchId_month_category: { branchId, month: dto.month, category },
-      },
-      update: { amount: dto.amount },
-      create: { branchId, month: dto.month, category, amount: dto.amount },
+    return this.prisma.$transaction(async (tx) => {
+      await lockBranchRestaurantFinancialState(tx, branchId);
+      return tx.budget.upsert({
+        where: {
+          branchId_month_category: { branchId, month: dto.month, category },
+        },
+        update: { amount: dto.amount },
+        create: { branchId, month: dto.month, category, amount: dto.amount },
+      });
     });
   }
 
   async deleteBudget(branchId: string, id: string) {
-    const b = await this.prisma.budget.findFirst({ where: { id, branchId } });
-    if (!b) throw new NotFoundException('Budget not found');
-    await this.prisma.budget.delete({ where: { id } });
+    await this.prisma.$transaction(async (tx) => {
+      await lockBranchRestaurantFinancialState(tx, branchId);
+      const b = await tx.budget.findFirst({ where: { id, branchId } });
+      if (!b) throw new NotFoundException('Budget not found');
+      await tx.budget.delete({ where: { id } });
+    });
     return { ok: true };
   }
 
@@ -191,15 +198,18 @@ export class LedgerService {
     const { rows, skipped } = parseStatement(csv);
     if (rows.length > 5000)
       throw new BadRequestException('Import at most 5000 rows at a time');
-    const res = await this.prisma.bankTransaction.createMany({
-      data: rows.map((r) => ({
-        branchId,
-        postedOn: new Date(`${r.postedOn}T00:00:00.000Z`),
-        description: r.description,
-        reference: r.reference,
-        amount: r.amount,
-      })),
-      skipDuplicates: true,
+    const res = await this.prisma.$transaction(async (tx) => {
+      await lockBranchRestaurantFinancialState(tx, branchId);
+      return tx.bankTransaction.createMany({
+        data: rows.map((r) => ({
+          branchId,
+          postedOn: new Date(`${r.postedOn}T00:00:00.000Z`),
+          description: r.description,
+          reference: r.reference,
+          amount: r.amount,
+        })),
+        skipDuplicates: true,
+      });
     });
     const matched = await this.autoMatch(branchId);
     return {
@@ -215,47 +225,50 @@ export class LedgerService {
    * within 5 days of the bank posting date. One expense matches one line.
    */
   async autoMatch(branchId: string): Promise<number> {
-    const txs = await this.prisma.bankTransaction.findMany({
-      where: { branchId, status: 'UNMATCHED', amount: { lt: 0 } },
-      orderBy: { postedOn: 'asc' },
-    });
-    if (!txs.length) return 0;
-    const taken = new Set(
-      (
-        await this.prisma.bankTransaction.findMany({
-          where: { branchId, expenseId: { not: null } },
-          select: { expenseId: true },
-        })
-      ).map((t) => t.expenseId as string),
-    );
-    const expenses = await this.prisma.expense.findMany({
-      where: { branchId, paidFromCash: false },
-    });
-    let count = 0;
-    for (const t of txs) {
-      const amt = Math.abs(Number(t.amount));
-      const best = expenses
-        .filter(
-          (e) =>
-            !taken.has(e.id) &&
-            Math.abs(Number(e.amount) - amt) < 0.005 &&
-            Math.abs(e.spentOn.getTime() - t.postedOn.getTime()) <=
-              5 * 86400000,
-        )
-        .sort(
-          (a, b) =>
-            Math.abs(a.spentOn.getTime() - t.postedOn.getTime()) -
-            Math.abs(b.spentOn.getTime() - t.postedOn.getTime()),
-        )[0];
-      if (!best) continue;
-      taken.add(best.id);
-      await this.prisma.bankTransaction.update({
-        where: { id: t.id },
-        data: { status: 'MATCHED', expenseId: best.id },
+    return this.prisma.$transaction(async (tx) => {
+      await lockBranchRestaurantFinancialState(tx, branchId);
+      const txs = await tx.bankTransaction.findMany({
+        where: { branchId, status: 'UNMATCHED', amount: { lt: 0 } },
+        orderBy: { postedOn: 'asc' },
       });
-      count++;
-    }
-    return count;
+      if (!txs.length) return 0;
+      const taken = new Set(
+        (
+          await tx.bankTransaction.findMany({
+            where: { branchId, expenseId: { not: null } },
+            select: { expenseId: true },
+          })
+        ).map((t) => t.expenseId as string),
+      );
+      const expenses = await tx.expense.findMany({
+        where: { branchId, paidFromCash: false },
+      });
+      let count = 0;
+      for (const t of txs) {
+        const amt = Math.abs(Number(t.amount));
+        const best = expenses
+          .filter(
+            (e) =>
+              !taken.has(e.id) &&
+              Math.abs(Number(e.amount) - amt) < 0.005 &&
+              Math.abs(e.spentOn.getTime() - t.postedOn.getTime()) <=
+                5 * 86400000,
+          )
+          .sort(
+            (a, b) =>
+              Math.abs(a.spentOn.getTime() - t.postedOn.getTime()) -
+              Math.abs(b.spentOn.getTime() - t.postedOn.getTime()),
+          )[0];
+        if (!best) continue;
+        taken.add(best.id);
+        await tx.bankTransaction.update({
+          where: { id: t.id },
+          data: { status: 'MATCHED', expenseId: best.id },
+        });
+        count++;
+      }
+      return count;
+    });
   }
 
   async reconciliation(branchId: string, from?: string, to?: string) {
@@ -318,13 +331,16 @@ export class LedgerService {
     id: string,
     status: 'UNMATCHED' | 'IGNORED',
   ) {
-    const t = await this.prisma.bankTransaction.findFirst({
-      where: { id, branchId },
-    });
-    if (!t) throw new NotFoundException('Bank transaction not found');
-    return this.prisma.bankTransaction.update({
-      where: { id },
-      data: { status, expenseId: null },
+    return this.prisma.$transaction(async (tx) => {
+      await lockBranchRestaurantFinancialState(tx, branchId);
+      const t = await tx.bankTransaction.findFirst({
+        where: { id, branchId },
+      });
+      if (!t) throw new NotFoundException('Bank transaction not found');
+      return tx.bankTransaction.update({
+        where: { id },
+        data: { status, expenseId: null },
+      });
     });
   }
 
@@ -356,19 +372,23 @@ export class LedgerService {
   }
 
   async matchManually(branchId: string, id: string, expenseId: string) {
-    const [t, e] = await Promise.all([
-      this.prisma.bankTransaction.findFirst({ where: { id, branchId } }),
-      this.prisma.expense.findFirst({ where: { id: expenseId, branchId } }),
-    ]);
-    if (!t || !e)
-      throw new NotFoundException('Transaction or expense not found');
-    const used = await this.prisma.bankTransaction.findFirst({
-      where: { branchId, expenseId, NOT: { id } },
-    });
-    if (used) throw new BadRequestException('That expense is already matched');
-    return this.prisma.bankTransaction.update({
-      where: { id },
-      data: { status: 'MATCHED', expenseId },
+    return this.prisma.$transaction(async (tx) => {
+      await lockBranchRestaurantFinancialState(tx, branchId);
+      const [t, e] = await Promise.all([
+        tx.bankTransaction.findFirst({ where: { id, branchId } }),
+        tx.expense.findFirst({ where: { id: expenseId, branchId } }),
+      ]);
+      if (!t || !e)
+        throw new NotFoundException('Transaction or expense not found');
+      const used = await tx.bankTransaction.findFirst({
+        where: { branchId, expenseId, NOT: { id } },
+      });
+      if (used)
+        throw new BadRequestException('That expense is already matched');
+      return tx.bankTransaction.update({
+        where: { id },
+        data: { status: 'MATCHED', expenseId },
+      });
     });
   }
 

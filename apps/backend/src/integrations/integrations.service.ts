@@ -12,6 +12,7 @@ import type {
   IntegrationRewardsLookupDto,
 } from '@nodedr-restaurant/types';
 import { PrismaService } from '../prisma/prisma.service';
+import { lockRestaurantFinancialState } from '../common/financial/restaurant-coordination';
 import { DeliveryService } from '../modules/delivery/delivery.service';
 import { OrdersService } from '../modules/orders/orders.service';
 import { ReferralsService } from '../modules/referrals/referrals.service';
@@ -206,14 +207,6 @@ export class IntegrationsService {
     // Prices, tax and the delivery fee are all worked out by OrdersService
     // from the live menu and the location's zones; nothing monetary from the
     // caller is read (the schema strips unknown fields).
-    const minOrderAmount = Number(
-      (
-        await this.prisma.restaurant.findUniqueOrThrow({
-          where: { id: ctx.restaurantId },
-          select: { onlineMinOrderAmount: true },
-        })
-      ).onlineMinOrderAmount,
-    );
     for (let attempt = 1; ; attempt++) {
       try {
         const created = await this.orders.createOrder(
@@ -245,7 +238,7 @@ export class IntegrationsService {
             clientRequestId,
             clientRequestHash,
             integrationKeyId: ctx.id,
-            minOrderAmount: minOrderAmount > 0 ? minOrderAmount : undefined,
+            useRestaurantMinimum: true,
           },
         );
         const rewards =
@@ -342,40 +335,49 @@ export class IntegrationsService {
         };
       }
     }
-    if (dto.redeemPoints) {
-      const [cust, rest, order] = await Promise.all([
-        this.prisma.customer.findUniqueOrThrow({
-          where: { id: customerId },
-          select: { loyaltyPoints: true },
-        }),
-        this.prisma.restaurant.findUniqueOrThrow({
-          where: { id: ctx.restaurantId },
-          select: { loyaltyPointValue: true },
-        }),
-        this.prisma.order.findUniqueOrThrow({
-          where: { id: orderId },
-          select: { subtotal: true },
-        }),
-      ]);
-      const value = Number(rest.loyaltyPointValue);
-      if (value > 0) {
-        // Never more than the balance, never more than the bill is worth.
-        const cap = Math.floor(Number(order.subtotal) / value);
-        const points = Math.max(
-          0,
-          Math.min(dto.redeemPoints, cust.loyaltyPoints, cap),
-        );
-        if (points > 0) {
-          await this.prisma.order.update({
-            where: { id: orderId },
-            data: { requestedRedeemPoints: points },
-          });
-          out.redeem = {
-            points,
-            discount: Math.round(points * value * 100) / 100,
-          };
+    const redeemPoints = dto.redeemPoints;
+    if (redeemPoints) {
+      await this.prisma.$transaction(async (tx) => {
+        await lockRestaurantFinancialState(tx, ctx.restaurantId, 'shared');
+        const branch = await tx.branch.findFirst({
+          where: { id: branchId, restaurantId: ctx.restaurantId },
+          select: { id: true },
+        });
+        if (!branch) throw new NotFoundException('Branch not found');
+        const [cust, rest, order] = await Promise.all([
+          tx.customer.findFirstOrThrow({
+            where: { id: customerId, branchId },
+            select: { loyaltyPoints: true },
+          }),
+          tx.restaurant.findUniqueOrThrow({
+            where: { id: ctx.restaurantId },
+            select: { loyaltyPointValue: true },
+          }),
+          tx.order.findFirstOrThrow({
+            where: { id: orderId, branchId },
+            select: { subtotal: true },
+          }),
+        ]);
+        const value = Number(rest.loyaltyPointValue);
+        if (value > 0) {
+          // Never more than the balance, never more than the bill is worth.
+          const cap = Math.floor(Number(order.subtotal) / value);
+          const points = Math.max(
+            0,
+            Math.min(redeemPoints, cust.loyaltyPoints, cap),
+          );
+          if (points > 0) {
+            await tx.order.update({
+              where: { id: orderId },
+              data: { requestedRedeemPoints: points },
+            });
+            out.redeem = {
+              points,
+              discount: Math.round(points * value * 100) / 100,
+            };
+          }
         }
-      }
+      });
     }
     return out;
   }

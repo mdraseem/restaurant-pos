@@ -8,6 +8,7 @@ import { BranchProvider, useBranch } from "@/hooks/use-branch";
 import { useRealtime } from "@/hooks/use-realtime";
 import { NAV_ITEMS } from "@/components/layout/nav-items";
 import { canOpen, firstAllowedHref } from "@/lib/route-access";
+import { MoneyProvider } from "@/hooks/use-money";
 
 // Subscribes every route in this layout group to realtime push (order/KOT/
 // table updates) instead of only the one page (KDS) that happened to call
@@ -62,7 +63,9 @@ export default function DashboardGroupLayout({ children }: { children: React.Rea
   return (
     <BranchProvider>
       <RealtimeBridge />
-      <AppShell user={data.user}>{children}</AppShell>
+      <MoneyProvider>
+        <AppShell user={data.user}>{children}</AppShell>
+      </MoneyProvider>
     </BranchProvider>
   );
 }

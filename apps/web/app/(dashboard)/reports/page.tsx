@@ -52,7 +52,7 @@ export default function ReportsPage() {
   const groups = [...new Set(catalog?.map((c) => c.group))];
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="kitchnlive-management flex flex-col gap-6">
       <div className="print:hidden">
         <h1 className="text-[32px] font-semibold tracking-tight text-foreground">Reports</h1>
         <p className="text-sm text-muted-foreground">Filter by date, print, export to Excel, PDF or CSV, or email on a schedule</p>

@@ -1,16 +1,21 @@
 "use client";
 
 import { ImagePlus, X } from "lucide-react";
-import { useRef, useState } from "react";
+import { useEffect, useReducer, useRef, useState } from "react";
+import { FinancialProfileOperations } from "@/lib/financial-profile-operations";
 import { toast } from "@/lib/toast";
 import {
   RESTAURANT_NAME_MAX_LENGTH,
+  REGIONAL_COUNTRIES,
+  REGIONAL_CURRENCIES,
+  REGIONAL_TIMEZONES,
   TAX_REGIME_PRESETS,
   TAX_REGIMES,
   type TaxMode,
   type TaxRegime,
 } from "@nodedr-restaurant/types";
 import { KioskCard } from "@/components/settings/kiosk-card";
+import { FinancialProfileCard } from "@/components/settings/financial-profile-card";
 import { PrinterDiagnosticsCard } from "@/components/settings/printer-diagnostics-card";
 import { SettingsTabs } from "@/components/settings/settings-tabs";
 import { Button } from "@/components/ui/button";
@@ -29,6 +34,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { useBranch } from "@/hooks/use-branch";
 import { useNotificationMute } from "@/hooks/use-notification-mute";
+import { useTaxProfiles } from "@/hooks/use-tax-profiles";
 import {
   useSettings,
   useUpdateBranchSettings,
@@ -38,13 +44,23 @@ import {
   type RestaurantSettings,
 } from "@/hooks/use-settings";
 import { ApiError } from "@/lib/api";
+import { branchSettingsUpdatePayload, legacyTaxEligibility } from "@/lib/financial-profile-presentation";
 
 export default function SettingsPage() {
+  const [profileOperations] = useState(() => new FinancialProfileOperations());
+  const [, refreshProfileOperations] = useReducer((value: number) => value + 1, 0);
   const { branchId } = useBranch();
-  const { data, isLoading } = useSettings(branchId);
+  const { data, isLoading, isFetching, isError } = useSettings(branchId);
+  const currencyAuthorityStatus = isError
+    ? "UNAVAILABLE"
+    : isFetching
+      ? "REFRESHING"
+      : typeof data?.restaurant.currency === "string" && data.restaurant.currency.trim()
+        ? "READY"
+        : "UNAVAILABLE";
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="kitchnlive-management flex flex-col gap-6">
       <div>
         <h1 className="text-[32px] font-semibold tracking-tight text-foreground">Settings</h1>
         <p className="text-sm text-muted-foreground">Restaurant, branch, and staff configuration</p>
@@ -52,7 +68,11 @@ export default function SettingsPage() {
 
       <SettingsTabs />
 
-      {isLoading || !data ? (
+      {isError && !data ? (
+        <Card className="p-6" role="alert">
+          <p className="text-sm text-destructive">Financial configuration is unavailable because saved restaurant settings could not be loaded. Reload Settings before editing or creating financial settings.</p>
+        </Card>
+      ) : isLoading || !data ? (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
           <Skeleton className="h-72 rounded-xl" />
           <Skeleton className="h-72 rounded-xl" />
@@ -63,6 +83,9 @@ export default function SettingsPage() {
           restaurant={data.restaurant}
           branch={data.branch}
           branchId={branchId}
+          profileOperations={profileOperations}
+          refreshProfileOperations={refreshProfileOperations}
+          currencyAuthorityStatus={currencyAuthorityStatus}
         />
       )}
 
@@ -167,16 +190,24 @@ function GeneralSettingsForm({
   restaurant,
   branch,
   branchId,
+  profileOperations,
+  refreshProfileOperations,
+  currencyAuthorityStatus,
 }: {
   restaurant: RestaurantSettings;
   branch: BranchSettings;
   branchId: string | null;
+  profileOperations: FinancialProfileOperations;
+  refreshProfileOperations: () => void;
+  currencyAuthorityStatus: "READY" | "REFRESHING" | "UNAVAILABLE";
 }) {
   const [name, setName] = useState(restaurant.name);
   const [legalName, setLegalName] = useState(restaurant.legalName ?? "");
   const [logoUrl, setLogoUrl] = useState<string | null>(restaurant.logoUrl);
   const [currency, setCurrency] = useState(restaurant.currency);
+  const persistedCurrency = restaurant.currency;
   const [timezone, setTimezone] = useState(restaurant.timezone);
+  const [defaultCountry, setDefaultCountry] = useState(restaurant.defaultCountry ?? "");
   const [upiVpa, setUpiVpa] = useState(restaurant.upiVpa ?? "");
   const [upiPayeeName, setUpiPayeeName] = useState(restaurant.upiPayeeName ?? "");
   const [loyaltyPointValue, setLoyaltyPointValue] = useState(restaurant.loyaltyPointValue);
@@ -196,18 +227,29 @@ function GeneralSettingsForm({
   const [branchName, setBranchName] = useState(branch.name);
   const [address, setAddress] = useState(branch.address ?? "");
   const [phone, setPhone] = useState(branch.phone ?? "");
-  const [gstNumber, setGstNumber] = useState(branch.gstNumber ?? "");
-  const [country, setCountry] = useState(branch.country);
-  const [taxRegime, setTaxRegime] = useState<TaxRegime>(branch.taxRegime);
-  const [taxMode, setTaxMode] = useState<TaxMode>(branch.taxMode);
-  const [taxLabel, setTaxLabel] = useState(branch.taxLabel ?? "");
-  const [taxId, setTaxId] = useState(branch.taxId ?? "");
-
-  const preset = TAX_REGIME_PRESETS[taxRegime];
+  const legacyTaxDraftRef = useRef(legacyTaxSettingsFromBranch(branch));
 
   const updateRestaurant = useUpdateRestaurantSettings(branchId);
+  const profileCurrencyAuthorityStatus = updateRestaurant.isPending ? "REFRESHING" : currencyAuthorityStatus;
   const { note: saveNote, clear: clearSaveNote, toast: saveToast } = useNoteToast();
   const updateBranch = useUpdateBranchSettings(branchId);
+  const profiles = useTaxProfiles(branchId);
+  const operationBranchId = branchId ?? "";
+  const profileNotice = profileOperations.getNotice(operationBranchId);
+  const eligibility = legacyTaxEligibility({
+    querySuccess: profiles.current.isSuccess,
+    queryError: profiles.current.isError,
+    queryFetching: profiles.current.isFetching,
+    hasActiveProfile: !!profiles.current.data?.profile,
+    creationPending: profiles.create.isPending || profileOperations.isPending(operationBranchId),
+    unresolvedOperation: !!profileOperations.get(operationBranchId),
+    refreshRequired: profileNotice?.kind === "refreshing"
+      || profileNotice?.kind === "refresh-failed"
+      || profileNotice?.kind === "refresh-required"
+      || !!profileNotice?.refreshPending
+      || ((profileNotice?.kind === "revision-conflict" || profileNotice?.kind === "operation-conflict") && !!profileNotice.refreshFailed),
+  });
+  const legacyTaxEditable = eligibility === "EDITABLE";
 
   const onSubmitRestaurant = (e: React.FormEvent) => {
     e.preventDefault();
@@ -218,6 +260,7 @@ function GeneralSettingsForm({
         logoUrl,
         currency,
         timezone,
+        defaultCountry: defaultCountry || null,
         upiVpa: upiVpa.trim() || null,
         upiPayeeName: upiPayeeName.trim() || null,
         loyaltyPointValue: Number(loyaltyPointValue) || 0,
@@ -239,33 +282,22 @@ function GeneralSettingsForm({
 
   const onSubmitBranch = (e: React.FormEvent) => {
     e.preventDefault();
-    updateBranch.mutate(
+    const branchPayload = branchSettingsUpdatePayload(
       {
         name: branchName,
         address: address || undefined,
         phone: phone || undefined,
-        gstNumber: gstNumber || undefined,
-        country,
-        taxRegime,
-        taxMode,
-        taxLabel: taxLabel || null,
-        taxId: taxId || null,
+        ...legacyTaxDraftRef.current,
       },
+      legacyTaxEditable,
+    );
+    updateBranch.mutate(
+      branchPayload,
       {
         onSuccess: () => toast.success("Branch details saved"),
         onError: (err) => toast.error(err instanceof ApiError ? err.message : "Could not save"),
       },
     );
-  };
-
-  const onRegimeChange = (value: TaxRegime | null) => {
-    if (!value) return;
-    setTaxRegime(value);
-    // Switching regimes resets to that regime's own mode/country by
-    // default — a picker that silently kept the old mode would quietly
-    // mis-price every item on this branch (see settings.service.ts).
-    setTaxMode(TAX_REGIME_PRESETS[value].defaultMode);
-    setCountry(TAX_REGIME_PRESETS[value].defaultCountry);
   };
 
   return (
@@ -321,7 +353,7 @@ function GeneralSettingsForm({
                 </button>
               )}
               <p className="text-xs text-muted-foreground">
-                Shows in the app sidebar and login screen instead of the OrderRestro mark.
+                Shows in the app sidebar and login screen instead of the Kitchnlive POS wordmark.
                 Square, at least 256×256px, PNG with a transparent background works best.
               </p>
             </div>
@@ -343,20 +375,29 @@ function GeneralSettingsForm({
             <Label htmlFor="r-legal">Legal name</Label>
             <Input id="r-legal" value={legalName} onChange={(e) => setLegalName(e.target.value)} />
           </div>
-          <div className="grid grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <div className="flex flex-col gap-2">
+              <Label htmlFor="r-country">Default country</Label>
+              <Input id="r-country" list="country-options" value={defaultCountry} onChange={(e) => setDefaultCountry(e.target.value.toUpperCase())} maxLength={2} placeholder="Choose when ready" />
+              <datalist id="country-options">{REGIONAL_COUNTRIES.map(([code, label]) => <option key={code} value={code}>{label}</option>)}</datalist>
+              <p className="text-xs text-muted-foreground">Optional for legacy restaurants.</p>
+            </div>
             <div className="flex flex-col gap-2">
               <Label htmlFor="r-currency">Currency</Label>
               <Input
                 id="r-currency"
+                list="currency-options"
                 value={currency}
                 onChange={(e) => setCurrency(e.target.value.toUpperCase())}
                 maxLength={3}
                 required
               />
+              <datalist id="currency-options">{REGIONAL_CURRENCIES.map(([code, label]) => <option key={code} value={code}>{label}</option>)}</datalist>
             </div>
             <div className="flex flex-col gap-2">
               <Label htmlFor="r-timezone">Timezone</Label>
-              <Input id="r-timezone" value={timezone} onChange={(e) => setTimezone(e.target.value)} required />
+              <Input id="r-timezone" list="timezone-options" value={timezone} onChange={(e) => setTimezone(e.target.value)} required />
+              <datalist id="timezone-options">{REGIONAL_TIMEZONES.map((zone) => <option key={zone} value={zone} />)}</datalist>
             </div>
           </div>
 
@@ -370,7 +411,7 @@ function GeneralSettingsForm({
             <div className="flex flex-col gap-2">
               <Label htmlFor="r-loyalty-earn">Earn 1 point per</Label>
               <div className="flex items-center gap-2">
-                <span className="text-sm text-muted-foreground">{currency}</span>
+                <span className="text-sm text-muted-foreground">{persistedCurrency}</span>
                 <Input
                   id="r-loyalty-earn"
                   type="number"
@@ -385,7 +426,7 @@ function GeneralSettingsForm({
             <div className="flex flex-col gap-2">
               <Label htmlFor="r-loyalty-value">1 point redeems for</Label>
               <div className="flex items-center gap-2">
-                <span className="text-sm text-muted-foreground">{currency}</span>
+                <span className="text-sm text-muted-foreground">{persistedCurrency}</span>
                 <Input
                   id="r-loyalty-value"
                   type="number"
@@ -406,7 +447,7 @@ function GeneralSettingsForm({
                 <p className="text-xs text-muted-foreground">
                   Customers share a dish or their personal link. Points are paid only after the new customer&apos;s
                   first purchase is paid. Points are worth the &ldquo;1 point redeems for&rdquo; amount above
-                  (for 100 points = {currency} 10, enter 0.10).
+                  (for 100 points = {persistedCurrency} 10, enter 0.10).
                 </p>
               </div>
               <Switch
@@ -443,7 +484,7 @@ function GeneralSettingsForm({
               </div>
             </div>
             <div className="flex flex-col gap-2">
-              <Label htmlFor="r-referral-min">Minimum food value of the first order for rewards ({currency})</Label>
+              <Label htmlFor="r-referral-min">Minimum food value of the first order for rewards ({persistedCurrency})</Label>
               <Input
                 id="r-referral-min"
                 type="number"
@@ -457,7 +498,7 @@ function GeneralSettingsForm({
           </div>
 
           <div className="flex flex-col gap-2">
-            <Label htmlFor="r-online-min">Smallest online order accepted ({currency}, 0 = no minimum)</Label>
+            <Label htmlFor="r-online-min">Smallest online order accepted ({persistedCurrency}, 0 = no minimum)</Label>
             <Input
               id="r-online-min"
               type="number"
@@ -532,6 +573,8 @@ function GeneralSettingsForm({
         </form>
       </Card>
 
+      <FinancialProfileCard branchId={branchId} restaurant={restaurant} profiles={profiles} operations={profileOperations} refreshOperations={refreshProfileOperations} currencyAuthorityStatus={profileCurrencyAuthorityStatus} />
+
       <Card className="flex flex-col gap-4 p-6">
         <h2 className="text-[18px] font-medium text-foreground">This branch</h2>
         <form onSubmit={onSubmitBranch} className="flex flex-col gap-4">
@@ -543,80 +586,26 @@ function GeneralSettingsForm({
             <Label htmlFor="b-address">Address</Label>
             <Input id="b-address" value={address} onChange={(e) => setAddress(e.target.value)} />
           </div>
-          <div className="grid grid-cols-2 gap-4">
-            <div className="flex flex-col gap-2">
-              <Label htmlFor="b-phone">Phone</Label>
-              <Input id="b-phone" value={phone} onChange={(e) => setPhone(e.target.value)} />
-            </div>
-            <div className="flex flex-col gap-2">
-              <Label htmlFor="b-gst">GST number (legacy)</Label>
-              <Input id="b-gst" value={gstNumber} onChange={(e) => setGstNumber(e.target.value)} />
-            </div>
-          </div>
-
-          <div className="flex flex-col gap-2 border-t border-border pt-4">
-            <h3 className="text-sm font-medium text-foreground">Tax</h3>
-            <p className="text-xs text-muted-foreground">
-              Picks how menu prices and receipts handle tax for this branch.
-            </p>
-          </div>
-          <div className="grid grid-cols-2 gap-4">
-            <div className="flex flex-col gap-2">
-              <Label htmlFor="b-tax-regime">Region / regime</Label>
-              <Select value={taxRegime} onValueChange={onRegimeChange}>
-                <SelectTrigger id="b-tax-regime">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {TAX_REGIMES.map((regime) => (
-                    <SelectItem key={regime} value={regime}>
-                      {TAX_REGIME_PRESETS[regime].displayName}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="flex flex-col gap-2">
-              <Label htmlFor="b-tax-mode">Menu prices are</Label>
-              <Select value={taxMode} onValueChange={(v) => setTaxMode(v as TaxMode)}>
-                <SelectTrigger id="b-tax-mode">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="INCLUSIVE">Tax-inclusive</SelectItem>
-                  <SelectItem value="EXCLUSIVE">Tax-exclusive (tax added at checkout)</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
-          <p className="text-xs text-muted-foreground">
-            {preset.exampleRates} — set the exact rate per menu item under Menu.
-          </p>
-          <div className="grid grid-cols-2 gap-4">
-            <div className="flex flex-col gap-2">
-              <Label htmlFor="b-country">Country code</Label>
-              <Input
-                id="b-country"
-                value={country}
-                onChange={(e) => setCountry(e.target.value.toUpperCase())}
-                maxLength={2}
-              />
-            </div>
-            <div className="flex flex-col gap-2">
-              <Label htmlFor="b-tax-id">{TAX_REGIME_PRESETS[taxRegime].taxIdLabel}</Label>
-              <Input id="b-tax-id" value={taxId} onChange={(e) => setTaxId(e.target.value)} />
-            </div>
-          </div>
-          <div className="flex flex-col gap-2">
-            <Label htmlFor="b-tax-label">Receipt label override (optional)</Label>
-            <Input
-              id="b-tax-label"
-              value={taxLabel}
-              onChange={(e) => setTaxLabel(e.target.value)}
-              placeholder={preset.taxLabel}
-            />
-          </div>
-
+          {legacyTaxEditable ? (
+            <LegacyTaxSettingsEditor branch={branch} phone={phone} onPhoneChange={setPhone} draftRef={legacyTaxDraftRef} />
+          ) : (
+            <>
+              <div className="grid grid-cols-2 gap-4">
+                <div className="flex flex-col gap-2">
+                  <Label htmlFor="b-phone">Phone</Label>
+                  <Input id="b-phone" value={phone} onChange={(e) => setPhone(e.target.value)} />
+                </div>
+                <div className="flex flex-col gap-2">
+                  <Label htmlFor="b-gst">GST number (legacy)</Label>
+                  <Input id="b-gst" value={branch.gstNumber ?? ""} readOnly aria-readonly="true" />
+                </div>
+              </div>
+              <div className="flex flex-col gap-2 border-t border-border pt-4">
+                <h3 className="text-sm font-medium text-foreground">Legacy fallback tax settings</h3>
+                <p className="text-xs text-muted-foreground">{legacyTaxLockMessage(eligibility)}</p>
+              </div>
+            </>
+          )}
           <Button type="submit" disabled={updateBranch.isPending} className="self-start">
             {updateBranch.isPending ? "Saving…" : "Save branch"}
           </Button>
@@ -638,4 +627,122 @@ function GeneralSettingsForm({
       </p>
     </div>
   );
+}
+
+interface LegacyTaxSettingsDraft {
+  gstNumber: string;
+  country: string;
+  taxRegime: TaxRegime;
+  taxMode: TaxMode;
+  taxLabel: string;
+  taxId: string;
+}
+
+function legacyTaxSettingsFromBranch(branch: BranchSettings): LegacyTaxSettingsDraft {
+  return {
+    gstNumber: branch.gstNumber ?? "",
+    country: branch.country,
+    taxRegime: branch.taxRegime,
+    taxMode: branch.taxMode,
+    taxLabel: branch.taxLabel ?? "",
+    taxId: branch.taxId ?? "",
+  };
+}
+
+function LegacyTaxSettingsEditor({
+  branch,
+  phone,
+  onPhoneChange,
+  draftRef,
+}: {
+  branch: BranchSettings;
+  phone: string;
+  onPhoneChange: (value: string) => void;
+  draftRef: React.MutableRefObject<LegacyTaxSettingsDraft>;
+}) {
+  const persistedDraft = useRef(legacyTaxSettingsFromBranch(branch));
+  const [draft, setDraft] = useState(() => legacyTaxSettingsFromBranch(branch));
+  const preset = TAX_REGIME_PRESETS[draft.taxRegime];
+  useEffect(() => {
+    persistedDraft.current = legacyTaxSettingsFromBranch(branch);
+  }, [branch]);
+  useEffect(() => {
+    draftRef.current = draft;
+  }, [draft, draftRef]);
+  useEffect(() => () => {
+    draftRef.current = persistedDraft.current;
+  }, [draftRef]);
+
+  const update = (change: Partial<LegacyTaxSettingsDraft>) => {
+    const next = { ...draft, ...change };
+    draftRef.current = next;
+    setDraft(next);
+  };
+  const onRegimeChange = (value: TaxRegime | null) => {
+    if (!value) return;
+    update({ taxRegime: value, taxMode: TAX_REGIME_PRESETS[value].defaultMode, country: TAX_REGIME_PRESETS[value].defaultCountry });
+  };
+
+  return (
+    <>
+      <div className="grid grid-cols-2 gap-4">
+        <div className="flex flex-col gap-2">
+          <Label htmlFor="b-phone">Phone</Label>
+          <Input id="b-phone" value={phone} onChange={(e) => onPhoneChange(e.target.value)} />
+        </div>
+        <div className="flex flex-col gap-2">
+          <Label htmlFor="b-gst">GST number (legacy)</Label>
+          <Input id="b-gst" value={draft.gstNumber} onChange={(e) => update({ gstNumber: e.target.value })} />
+        </div>
+      </div>
+      <div className="flex flex-col gap-2 border-t border-border pt-4">
+        <h3 className="text-sm font-medium text-foreground">Tax</h3>
+        <p className="text-xs text-muted-foreground">Picks how menu prices and receipts handle tax for this branch.</p>
+      </div>
+      <div className="grid grid-cols-2 gap-4">
+        <div className="flex flex-col gap-2">
+          <Label htmlFor="b-tax-regime">Region / regime</Label>
+          <Select value={draft.taxRegime} onValueChange={onRegimeChange}>
+            <SelectTrigger id="b-tax-regime"><SelectValue /></SelectTrigger>
+            <SelectContent>{TAX_REGIMES.map((regime) => <SelectItem key={regime} value={regime}>{TAX_REGIME_PRESETS[regime].displayName}</SelectItem>)}</SelectContent>
+          </Select>
+        </div>
+        <div className="flex flex-col gap-2">
+          <Label htmlFor="b-tax-mode">Menu prices are</Label>
+          <Select value={draft.taxMode} onValueChange={(value) => update({ taxMode: value as TaxMode })}>
+            <SelectTrigger id="b-tax-mode"><SelectValue /></SelectTrigger>
+            <SelectContent><SelectItem value="INCLUSIVE">Tax-inclusive</SelectItem><SelectItem value="EXCLUSIVE">Tax-exclusive (tax added at checkout)</SelectItem></SelectContent>
+          </Select>
+        </div>
+      </div>
+      <p className="text-xs text-muted-foreground">{preset.exampleRates} — set the exact rate per menu item under Menu.</p>
+      <div className="grid grid-cols-2 gap-4">
+        <div className="flex flex-col gap-2">
+          <Label htmlFor="b-country">Country code</Label>
+          <Input id="b-country" list="country-options" value={draft.country} onChange={(e) => update({ country: e.target.value.toUpperCase() })} maxLength={2} />
+        </div>
+        <div className="flex flex-col gap-2">
+          <Label htmlFor="b-tax-id">{TAX_REGIME_PRESETS[draft.taxRegime].taxIdLabel}</Label>
+          <Input id="b-tax-id" value={draft.taxId} onChange={(e) => update({ taxId: e.target.value })} />
+        </div>
+      </div>
+      <div className="flex flex-col gap-2">
+        <Label htmlFor="b-tax-label">Receipt label override (optional)</Label>
+        <Input id="b-tax-label" value={draft.taxLabel} onChange={(e) => update({ taxLabel: e.target.value })} placeholder={preset.taxLabel} />
+      </div>
+    </>
+  );
+}
+
+function legacyTaxLockMessage(eligibility: ReturnType<typeof legacyTaxEligibility>): string {
+  switch (eligibility) {
+    case "ACTIVE_PROFILE": return "An active financial profile controls new transactions. These legacy settings remain read-only for unsnapshotted historical orders and are not submitted with branch changes.";
+    case "LOADING": return "Loading financial configuration. Legacy tax fields remain locked until the current state is confirmed.";
+    case "REFRESHING": return "Refreshing authoritative financial configuration. Legacy tax fields remain locked during refresh.";
+    case "UNAVAILABLE": return "Financial configuration is unavailable. Legacy tax fields remain locked.";
+    case "CREATION_PENDING": return "Financial profile creation is pending. Legacy tax fields remain locked.";
+    case "UNRESOLVED_OPERATION": return "A financial profile operation has an unresolved outcome. Retry or resolve it before editing legacy tax settings.";
+    case "REFRESH_REQUIRED": return "Refresh the authoritative financial configuration before editing legacy tax settings.";
+    case "EDITABLE": return "No active financial profile is confirmed. Legacy branch tax settings are available as the fallback for unsnapshotted orders.";
+  }
 }

@@ -4,7 +4,7 @@ import { PaymentMethodButtons } from "@/components/pos/payment-method-buttons";
 import type { PaymentMethodDto } from "@nodedr-restaurant/types";
 import { RotateCcw } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { toast } from "@/lib/toast";
 import { Button } from "@/components/ui/button";
 import {
@@ -19,6 +19,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useRefundOrder } from "@/hooks/use-orders";
 import { api, ApiError } from "@/lib/api";
+import { useCashDrawers } from "@/hooks/use-accounting";
 
 const METHODS: PaymentMethodDto[] = ["CASH", "CARD", "UPI", "OTHER", "STORE_CREDIT"];
 
@@ -37,7 +38,11 @@ export function RefundDialog({
   const [amount, setAmount] = useState(String(maxAmount));
   const [method, setMethod] = useState<PaymentMethodDto>("CASH");
   const [reason, setReason] = useState("");
+  const [cashDrawerId, setCashDrawerId] = useState("");
+  const requestId = useRef<string | null>(null);
   const refund = useRefundOrder(branchId);
+  const { data: drawers = [] } = useCashDrawers(branchId);
+  const activeDrawers = drawers.filter((drawer) => drawer.activeShift);
   // Units physically handed back; only these go back into stock.
   const [returned, setReturned] = useState<Record<string, number>>({});
   const { data: order } = useQuery({
@@ -48,6 +53,11 @@ export function RefundDialog({
 
   const onSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (method === "CASH" && !cashDrawerId) {
+      toast.error("Select an active cash drawer before issuing a cash refund");
+      return;
+    }
+    requestId.current ??= crypto.randomUUID();
     refund.mutate(
       {
         orderId,
@@ -55,6 +65,8 @@ export function RefundDialog({
           amount: Number(amount),
           method,
           reason: reason || undefined,
+          requestId: requestId.current,
+          ...(method === "CASH" ? { cashDrawerId } : {}),
           returnedItems: Object.entries(returned)
             .filter(([, quantity]) => quantity > 0)
             .map(([orderItemId, quantity]) => ({ orderItemId, quantity })),
@@ -63,6 +75,7 @@ export function RefundDialog({
       {
         onSuccess: () => {
           toast.success(`Refunded ${amount} on order #${orderNumber}`);
+          requestId.current = null;
           setOpen(false);
         },
         onError: (err) => toast.error(err instanceof ApiError ? err.message : "Refund failed"),
@@ -102,6 +115,24 @@ export function RefundDialog({
             <Label>Refund method</Label>
             <PaymentMethodButtons methods={METHODS} value={method} onChange={setMethod} label="Refund method" />
           </div>
+          {method === "CASH" && (
+            <div className="flex flex-col gap-2">
+              <Label htmlFor="refund-cash-drawer">Cash drawer</Label>
+              <select
+                id="refund-cash-drawer"
+                className="h-11 rounded-md border border-input bg-background px-3 text-sm"
+                value={cashDrawerId}
+                onChange={(event) => setCashDrawerId(event.target.value)}
+                required
+              >
+                <option value="">Select an active drawer</option>
+                {activeDrawers.map((drawer) => (
+                  <option key={drawer.id} value={drawer.id}>{drawer.name}{drawer.terminalLabel ? ` — ${drawer.terminalLabel}` : ""}</option>
+                ))}
+              </select>
+              {activeDrawers.length === 0 && <p className="text-sm text-destructive">No active cash drawer is available for this branch.</p>}
+            </div>
+          )}
           <div className="flex flex-col gap-2">
             <Label htmlFor="refund-reason">Reason (optional)</Label>
             <Input id="refund-reason" value={reason} onChange={(e) => setReason(e.target.value)} />
@@ -134,7 +165,7 @@ export function RefundDialog({
             </fieldset>
           )}
           <DialogFooter>
-            <Button type="submit" variant="destructive" disabled={refund.isPending}>
+            <Button type="submit" variant="destructive" disabled={refund.isPending || (method === "CASH" && !cashDrawerId)}>
               {refund.isPending ? "Refunding…" : "Issue refund"}
             </Button>
           </DialogFooter>

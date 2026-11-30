@@ -15,9 +15,10 @@ import {
 } from "@/components/ui/table";
 import { useBranch } from "@/hooks/use-branch";
 import { useWasteLogs } from "@/hooks/use-inventory";
-import { formatCurrency } from "@/lib/format";
+import { useMoney } from "@/hooks/use-money";
 
 export default function WastePage() {
+  const formatCurrency = useMoney();
   const { branchId } = useBranch();
   const { data: logs, isLoading } = useWasteLogs(branchId);
 

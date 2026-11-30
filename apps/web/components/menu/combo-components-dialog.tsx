@@ -21,7 +21,7 @@ import {
 import { useComboComponents, useSetComboComponents, type ComboComponent } from "@/hooks/use-combos";
 import type { MenuItem } from "@/hooks/use-menu";
 import { ApiError } from "@/lib/api";
-import { formatCurrency } from "@/lib/format";
+import { useMoney } from "@/hooks/use-money";
 
 interface Row {
   componentItemId: string;
@@ -45,6 +45,7 @@ function ComboRowsEditor({
   branchId: string | null;
   onSaved: () => void;
 }) {
+  const formatCurrency = useMoney();
   const [rows, setRows] = useState<Row[]>(() =>
     existing.map((c) => ({ componentItemId: c.componentItemId, quantity: c.quantity })),
   );

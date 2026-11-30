@@ -13,6 +13,7 @@ import type {
 import { BranchTimeService } from '../../common/services/branch-time.service';
 import { localMinuteAndDay } from '../../common/time';
 import { PrismaService } from '../../prisma/prisma.service';
+import { lockBranchRestaurantFinancialState } from '../../common/financial/restaurant-coordination';
 import { EmailService } from '../email/email.service';
 import { WebhooksService } from '../webhooks/webhooks.service';
 import {
@@ -52,40 +53,54 @@ export class MarketingService {
   }
 
   async createCoupon(branchId: string, dto: CouponDto) {
-    const code = dto.code.toUpperCase();
-    const clash = await this.prisma.coupon.findUnique({
-      where: { branchId_code: { branchId, code } },
-    });
-    if (clash) throw new BadRequestException('That coupon code already exists');
-    return this.prisma.coupon.create({
-      data: {
-        branchId,
-        code,
-        kind: dto.kind,
-        value: dto.value,
-        minOrderAmount: dto.minOrderAmount,
-        maxDiscount: dto.maxDiscount,
-        validFrom: asDate(dto.validFrom),
-        validUntil: asDate(dto.validUntil),
-        usageLimit: dto.usageLimit,
-        isActive: dto.isActive,
-      },
+    return this.prisma.$transaction(async (tx) => {
+      await lockBranchRestaurantFinancialState(tx, branchId);
+      const code = dto.code.toUpperCase();
+      const clash = await tx.coupon.findUnique({
+        where: { branchId_code: { branchId, code } },
+      });
+      if (clash)
+        throw new BadRequestException('That coupon code already exists');
+      return tx.coupon.create({
+        data: {
+          branchId,
+          code,
+          kind: dto.kind,
+          value: dto.value,
+          minOrderAmount: dto.minOrderAmount,
+          maxDiscount: dto.maxDiscount,
+          validFrom: asDate(dto.validFrom),
+          validUntil: asDate(dto.validUntil),
+          usageLimit: dto.usageLimit,
+          isActive: dto.isActive,
+        },
+      });
     });
   }
 
   async setCouponActive(branchId: string, id: string, isActive: boolean) {
-    await this.getCoupon(branchId, id);
-    return this.prisma.coupon.update({ where: { id }, data: { isActive } });
+    return this.prisma.$transaction(async (tx) => {
+      await lockBranchRestaurantFinancialState(tx, branchId);
+      await this.getCoupon(branchId, id, tx);
+      return tx.coupon.update({ where: { id }, data: { isActive } });
+    });
   }
 
   async deleteCoupon(branchId: string, id: string) {
-    await this.getCoupon(branchId, id);
-    await this.prisma.coupon.delete({ where: { id } });
+    await this.prisma.$transaction(async (tx) => {
+      await lockBranchRestaurantFinancialState(tx, branchId);
+      await this.getCoupon(branchId, id, tx);
+      await tx.coupon.delete({ where: { id } });
+    });
     return { ok: true };
   }
 
-  private async getCoupon(branchId: string, id: string) {
-    const c = await this.prisma.coupon.findFirst({ where: { id, branchId } });
+  private async getCoupon(
+    branchId: string,
+    id: string,
+    db: Prisma.TransactionClient = this.prisma,
+  ) {
+    const c = await db.coupon.findFirst({ where: { id, branchId } });
     if (!c) throw new NotFoundException('Coupon not found');
     return c;
   }
@@ -105,34 +120,43 @@ export class MarketingService {
   }
 
   createPromotion(branchId: string, dto: PromotionDto) {
-    return this.prisma.promotion.create({
-      data: {
-        branchId,
-        name: dto.name,
-        kind: dto.kind,
-        value: dto.value,
-        daysOfWeek: [...new Set(dto.daysOfWeek)].sort(),
-        startMinute: toMinutes(dto.startTime),
-        endMinute: toMinutes(dto.endTime),
-        isActive: dto.isActive,
-      },
+    return this.prisma.$transaction(async (tx) => {
+      await lockBranchRestaurantFinancialState(tx, branchId);
+      return tx.promotion.create({
+        data: {
+          branchId,
+          name: dto.name,
+          kind: dto.kind,
+          value: dto.value,
+          daysOfWeek: [...new Set(dto.daysOfWeek)].sort(),
+          startMinute: toMinutes(dto.startTime),
+          endMinute: toMinutes(dto.endTime),
+          isActive: dto.isActive,
+        },
+      });
     });
   }
 
   async setPromotionActive(branchId: string, id: string, isActive: boolean) {
-    const p = await this.prisma.promotion.findFirst({
-      where: { id, branchId },
+    return this.prisma.$transaction(async (tx) => {
+      await lockBranchRestaurantFinancialState(tx, branchId);
+      const p = await tx.promotion.findFirst({
+        where: { id, branchId },
+      });
+      if (!p) throw new NotFoundException('Promotion not found');
+      return tx.promotion.update({ where: { id }, data: { isActive } });
     });
-    if (!p) throw new NotFoundException('Promotion not found');
-    return this.prisma.promotion.update({ where: { id }, data: { isActive } });
   }
 
   async deletePromotion(branchId: string, id: string) {
-    const p = await this.prisma.promotion.findFirst({
-      where: { id, branchId },
+    await this.prisma.$transaction(async (tx) => {
+      await lockBranchRestaurantFinancialState(tx, branchId);
+      const p = await tx.promotion.findFirst({
+        where: { id, branchId },
+      });
+      if (!p) throw new NotFoundException('Promotion not found');
+      await tx.promotion.delete({ where: { id } });
     });
-    if (!p) throw new NotFoundException('Promotion not found');
-    await this.prisma.promotion.delete({ where: { id } });
     return { ok: true };
   }
 
@@ -148,12 +172,22 @@ export class MarketingService {
     subtotal: number,
     couponCode: string | undefined,
     now = new Date(),
+    tx?: Prisma.TransactionClient,
   ): Promise<CheckoutDiscount> {
     let best: CheckoutDiscount = { amount: 0 };
 
-    const tz = await this.time.tzForBranch(branchId);
+    const branch = tx
+      ? await tx.branch.findUnique({
+          where: { id: branchId },
+          select: { restaurant: { select: { timezone: true } } },
+        })
+      : null;
+    const tz = tx
+      ? (branch?.restaurant.timezone ?? 'Asia/Kolkata')
+      : await this.time.tzForBranch(branchId);
+    const db = tx ?? this.prisma;
     const { day, minute } = localMinuteAndDay(now, tz);
-    const promos = await this.prisma.promotion.findMany({
+    const promos = await db.promotion.findMany({
       where: { branchId, isActive: true },
     });
     for (const p of promos) {
@@ -164,7 +198,7 @@ export class MarketingService {
     }
 
     if (couponCode) {
-      const coupon = await this.prisma.coupon.findUnique({
+      const coupon = await db.coupon.findUnique({
         where: {
           branchId_code: { branchId, code: couponCode.trim().toUpperCase() },
         },

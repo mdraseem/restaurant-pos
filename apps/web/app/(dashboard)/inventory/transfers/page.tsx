@@ -12,7 +12,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useBranch } from "@/hooks/use-branch";
 import { useIngredients } from "@/hooks/use-inventory";
 import { api, ApiError } from "@/lib/api";
-import { formatCurrency } from "@/lib/format";
+import { useMoney } from "@/hooks/use-money";
 
 interface TransferView {
   branches: { id: string; name: string }[];
@@ -31,6 +31,7 @@ interface TransferView {
 }
 
 export default function TransfersPage() {
+  const formatCurrency = useMoney();
   const { branchId } = useBranch();
   const qc = useQueryClient();
   const { data: ingredients } = useIngredients(branchId);

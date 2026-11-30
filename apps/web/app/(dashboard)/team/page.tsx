@@ -20,7 +20,7 @@ import {
   useShifts,
 } from "@/hooks/use-hr";
 import { ApiError } from "@/lib/api";
-import { formatCurrency } from "@/lib/format";
+import { useMoney } from "@/hooks/use-money";
 import { cn } from "@/lib/utils";
 
 const iso = (d: Date) => d.toISOString().slice(0, 10);
@@ -139,6 +139,7 @@ function Leave({ branchId }: { branchId: string | null }) {
 }
 
 function RunDetail({ branchId, id }: { branchId: string | null; id: string }) {
+  const formatCurrency = useMoney();
   const { data } = usePayrollRun(branchId, id);
   const { finalizeRun, deleteRun } = useHrActions(branchId);
   const [adjusting, setAdjusting] = useState<string | null>(null);
@@ -215,6 +216,7 @@ function RunDetail({ branchId, id }: { branchId: string | null; id: string }) {
 }
 
 function Payroll({ branchId }: { branchId: string | null }) {
+  const formatCurrency = useMoney();
   const { data: pay } = usePay(branchId);
   const { data: runs } = usePayrollRuns(branchId);
   const { setPay, createRun } = useHrActions(branchId);
@@ -307,6 +309,7 @@ function Payroll({ branchId }: { branchId: string | null }) {
 }
 
 function Performance({ branchId }: { branchId: string | null }) {
+  const formatCurrency = useMoney();
   const [range, setRange] = useState(() => ({ from: iso(addDays(new Date(), -29)), to: iso(new Date()) }));
   const { data, isLoading } = usePerformance(branchId, range.from, range.to);
   return (
@@ -350,7 +353,7 @@ function TeamView() {
     return TABS.find((x) => x === t) ?? "schedule";
   });
   return (
-    <div className="flex flex-col gap-6">
+    <div className="kitchnlive-management flex flex-col gap-6">
       <div>
         <h1 className="text-[32px] font-semibold tracking-tight text-foreground">Team</h1>
         <p className="text-sm text-muted-foreground">Schedules, leave, payroll and performance</p>

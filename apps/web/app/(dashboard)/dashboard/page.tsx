@@ -1,7 +1,7 @@
 "use client";
 
 import { BranchNotice } from "@/components/layout/branch-notice";
-import { AlertTriangle, ChefHat, SlidersHorizontal, ClipboardList, Flame, Globe, HandCoins, ReceiptText, Store, Timer, TrendingUp, Trash2, UserRound, Users, Wallet } from "lucide-react";
+import { AlertTriangle, ArrowUpRight, ChefHat, SlidersHorizontal, ClipboardList, Flame, Globe, HandCoins, ReceiptText, Store, Timer, TrendingUp, Trash2, UserRound, Users, Wallet } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { QuickActions } from "@/components/dashboard/quick-actions";
@@ -12,6 +12,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { QueryError } from "@/components/ui/query-error";
 import { useBranch } from "@/hooks/use-branch";
 import { useManagedOrders } from "@/hooks/use-orders";
 import { openEntity } from "@/lib/entity-events";
@@ -23,8 +24,9 @@ import {
   useDashboardTrends,
   useSaveDashboardPrefs,
 } from "@/hooks/use-dashboard";
-import { formatCurrency } from "@/lib/format";
+import { useMoney } from "@/hooks/use-money";
 import { cn } from "@/lib/utils";
+import { dashboardDataState, kitchenQueueTotal, tableTotal } from "@/lib/dashboard-presentation";
 
 const ONLINE_ORDER_TYPES = new Set(["QR_ORDER", "KIOSK"]);
 
@@ -46,24 +48,27 @@ function StatCard({
     <Link
       href={href}
       aria-label={`${label}: ${value}. Open details`}
-      className="group block rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2"
+      className="group block min-h-[116px] rounded-2xl outline-none focus-visible:ring-2 focus-visible:ring-[#b8df5b] focus-visible:ring-offset-2"
     >
-    <Card className="flex h-full flex-col gap-3 p-6 transition group-hover:border-primary/40 group-hover:shadow-md">
+    <Card className="flex h-full flex-col gap-4 border-[#d8ddd6] bg-[#fbfaf5] p-5 shadow-[0_10px_24px_rgba(16,37,33,0.06)] transition duration-200 group-hover:-translate-y-0.5 group-hover:border-[#11795f]/50 group-hover:shadow-[0_14px_28px_rgba(16,37,33,0.12)] dark:border-[#31534a] dark:bg-[#183b35]">
       <div className="flex items-center justify-between">
-        <span className="text-[13px] font-medium text-muted-foreground">{label}</span>
+        <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-[#66736e] dark:text-[#c7d3cd]">{label}</span>
         <div
           className={cn(
-            "flex h-9 w-9 items-center justify-center rounded-xl",
-            accent === "success" && "bg-success/10 text-success",
-            accent === "warning" && "bg-warning/10 text-warning",
-            !accent && "bg-primary/10 text-primary",
+            "flex h-10 w-10 items-center justify-center rounded-xl ring-1 ring-inset",
+            accent === "success" && "bg-[#11795f]/10 text-[#11795f] ring-[#11795f]/15 dark:bg-[#b8df5b]/10 dark:text-[#b8df5b]",
+            accent === "warning" && "bg-[#e67d5a]/10 text-[#b85c3d] ring-[#e67d5a]/15 dark:text-[#f1a487]",
+            !accent && "bg-[#183b35]/8 text-[#183b35] ring-[#183b35]/10 dark:bg-[#b8df5b]/10 dark:text-[#b8df5b]",
           )}
         >
           <Icon className="h-[18px] w-[18px]" />
         </div>
       </div>
-      <span className="text-3xl font-semibold tabular-nums tracking-tight text-foreground">
+      <span className="text-3xl font-semibold tabular-nums tracking-tight text-[#102521] dark:text-[#fbfaf5]">
         {value}
+      </span>
+      <span className="flex items-center gap-1 text-xs font-medium text-[#11795f] opacity-0 transition group-hover:opacity-100 dark:text-[#b8df5b]">
+        Open details <ArrowUpRight className="h-3.5 w-3.5" aria-hidden />
       </span>
     </Card>
     </Link>
@@ -97,14 +102,29 @@ function TableStatusRow({
 }
 
 export default function DashboardPage() {
-  const { branchId } = useBranch();
-  const { data, isLoading } = useDashboardSummary(branchId);
+  const formatCurrency = useMoney();
+  const { branchId, branches } = useBranch();
+  const { data, isLoading, isError, error, refetch, isFetching } = useDashboardSummary(branchId);
   const { data: prefsData } = useDashboardPrefs();
   const prefs = prefsData ?? DEFAULT_DASHBOARD_PREFS;
   const savePrefs = useSaveDashboardPrefs();
-  const { data: trends, isLoading: trendsLoading } = useDashboardTrends(branchId, prefs.trendDays);
+  const {
+    data: trends,
+    isLoading: trendsLoading,
+    isError: trendsError,
+    error: trendsErrorDetail,
+    refetch: refetchTrends,
+    isFetching: trendsFetching,
+  } = useDashboardTrends(branchId, prefs.trendDays);
   const [viewingOrderId, setViewingOrderId] = useState<string | null>(null);
   const [customizing, setCustomizing] = useState(false);
+  const dataState = dashboardDataState({
+    hasBranch: !!branchId,
+    isLoading,
+    isError,
+    hasData: !!data,
+  });
+  const branchName = branches.find((branch) => branch.id === branchId)?.name;
 
   // Layout only: where a widget sits and whether it shows. CSS `order` keeps
   // the existing markup in place, and a hidden widget is simply not displayed.
@@ -122,22 +142,28 @@ export default function DashboardPage() {
   };
 
   return (
-    <div className="flex flex-col gap-6">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="text-[32px] font-semibold tracking-tight text-foreground">Dashboard</h1>
-          <p className="text-sm text-muted-foreground">Real-time overview of today&apos;s service</p>
-        </div>
+    <div className="kitchnlive-dashboard flex flex-col gap-6 pb-3">
+      <section className="relative overflow-hidden rounded-2xl bg-[#102521] px-5 py-6 text-[#fbfaf5] shadow-[0_16px_40px_rgba(16,37,33,0.18)] sm:px-7 sm:py-7">
+        <div aria-hidden className="absolute -right-20 -top-28 h-64 w-64 rounded-full bg-[#b8df5b]/10 blur-3xl" />
+        <div aria-hidden className="absolute -bottom-32 right-1/3 h-48 w-48 rounded-full bg-[#11795f]/30 blur-3xl" />
+        <div className="relative flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <p className="mb-2 text-xs font-semibold uppercase tracking-[0.16em] text-[#b8df5b]">Floor pulse {branchName ? `· ${branchName}` : ""}</p>
+            <h1 className="font-heading text-3xl font-semibold tracking-tight sm:text-[34px]">Today&apos;s operations</h1>
+            <p className="mt-2 max-w-xl text-sm leading-6 text-[#d7e2dc]">Live branch performance, service pressure and the next actions for your team.</p>
+          </div>
         <Button
           variant="outline"
           size="sm"
           aria-expanded={customizing}
           onClick={() => setCustomizing((v) => !v)}
+          className="min-h-11 border-[#b8df5b]/35 bg-[#fbfaf5]/8 px-3 text-[#fbfaf5] hover:bg-[#b8df5b] hover:text-[#102521]"
         >
           <SlidersHorizontal className="h-3.5 w-3.5" />
           Customize
         </Button>
-      </div>
+        </div>
+      </section>
 
       {customizing && (
         <CustomizePanel
@@ -159,16 +185,20 @@ export default function DashboardPage() {
 
       <PendingOrdersBanner branchId={branchId} />
 
-      <QuickActions />
+      <section aria-label="Quick actions" className="rounded-2xl border border-[#d8ddd6] bg-[#f2f0e8]/65 p-3 shadow-sm dark:border-[#31534a] dark:bg-[#183b35]/50">
+        <QuickActions />
+      </section>
 
       <div {...slot("top", "kpis")}>
-      {isLoading || !data ? (
+      {dataState === "error" ? (
+        <QueryError error={error} what="this branch dashboard" onRetry={() => void refetch()} retrying={isFetching} />
+      ) : dataState === "loading" ? (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
           {Array.from({ length: 4 }).map((_, i) => (
             <Skeleton key={i} className="h-[104px] rounded-2xl" />
           ))}
         </div>
-      ) : (
+      ) : data ? (
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <StatCard
             label="Today's Revenue"
@@ -191,15 +221,13 @@ export default function DashboardPage() {
           />
           <StatCard
             label="Kitchen Queue"
-            value={String(
-              data.kitchenQueue.new + data.kitchenQueue.accepted + data.kitchenQueue.preparing,
-            )}
+            value={String(kitchenQueueTotal(data.kitchenQueue))}
             icon={Flame}
             accent="warning"
             href="/kds"
           />
         </div>
-      )}
+      ) : null}
       </div>
 
       {data && (
@@ -243,6 +271,15 @@ export default function DashboardPage() {
       )}
 
       <div {...slot("top", "charts", "grid grid-cols-1 gap-4 lg:grid-cols-2")}>
+        {trendsError ? (
+          <QueryError
+            className="lg:col-span-2"
+            error={trendsErrorDetail}
+            what="the dashboard trends"
+            onRetry={() => void refetchTrends()}
+            retrying={trendsFetching}
+          />
+        ) : <>
         <TrendChart
           title={`Revenue — last ${prefs.trendDays} days`}
           icon={TrendingUp}
@@ -263,11 +300,15 @@ export default function DashboardPage() {
           isLoading={trendsLoading}
           emptyMessage={`No waste logged in the last ${prefs.trendDays} days — nice.`}
         />
+        </>}
       </div>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4" style={{ order: 100 }}>
-        <Card {...slot("card", "tables", "flex flex-col gap-1 p-6 lg:col-span-1")}>
-          <h2 className="mb-3 text-[18px] font-medium text-foreground">Tables</h2>
+        <Card {...slot("card", "tables", "flex flex-col gap-1 border-[#d8ddd6] bg-[#fbfaf5] p-5 shadow-sm lg:col-span-1 dark:border-[#31534a] dark:bg-[#183b35]")}>
+          <div className="mb-3 flex items-center justify-between">
+            <h2 className="text-[18px] font-semibold text-[#102521] dark:text-[#fbfaf5]">Tables</h2>
+            {data && <span className="rounded-full bg-[#11795f]/10 px-2 py-0.5 text-xs font-semibold tabular-nums text-[#11795f] dark:bg-[#b8df5b]/10 dark:text-[#b8df5b]">{tableTotal(data.tables)} total</span>}
+          </div>
           {data && (
             <>
               <TableStatusRow label="Available" count={data.tables.available} dotClass="bg-success" href="/tables" />
@@ -278,9 +319,9 @@ export default function DashboardPage() {
           )}
         </Card>
 
-        <Card {...slot("card", "kitchen", "flex flex-col gap-1 p-6 lg:col-span-1")}>
-          <h2 className="mb-3 flex items-center gap-2 text-[18px] font-medium text-foreground">
-            <ChefHat className="h-[18px] w-[18px] text-muted-foreground" />
+        <Card {...slot("card", "kitchen", "flex flex-col gap-1 border-[#d8ddd6] bg-[#fbfaf5] p-5 shadow-sm lg:col-span-1 dark:border-[#31534a] dark:bg-[#183b35]")}>
+          <h2 className="mb-3 flex items-center gap-2 text-[18px] font-semibold text-[#102521] dark:text-[#fbfaf5]">
+            <ChefHat className="h-[18px] w-[18px] text-[#11795f] dark:text-[#b8df5b]" />
             Kitchen queue
           </h2>
           {data && (
@@ -293,9 +334,9 @@ export default function DashboardPage() {
           )}
         </Card>
 
-        <Card {...slot("card", "recent", "flex flex-col gap-3 p-6 lg:col-span-1")}>
-          <h2 className="flex items-center gap-2 text-[18px] font-medium text-foreground">
-            <Timer className="h-[18px] w-[18px] text-muted-foreground" />
+        <Card {...slot("card", "recent", "flex flex-col gap-3 border-[#d8ddd6] bg-[#fbfaf5] p-5 shadow-sm lg:col-span-1 dark:border-[#31534a] dark:bg-[#183b35]")}>
+          <h2 className="flex items-center gap-2 text-[18px] font-semibold text-[#102521] dark:text-[#fbfaf5]">
+            <Timer className="h-[18px] w-[18px] text-[#11795f] dark:text-[#b8df5b]" />
             Recent transactions
           </h2>
           <div className="flex flex-col divide-y divide-border">
@@ -305,29 +346,30 @@ export default function DashboardPage() {
             {data?.recentOrders.map((order) => {
               const isOnline = ONLINE_ORDER_TYPES.has(order.type);
               return (
-                <button
-                  key={order.id}
-                  type="button"
-                  onClick={() => setViewingOrderId(order.id)}
-                  className="flex items-center justify-between py-2.5 text-left text-sm transition hover:opacity-80"
-                  title="View order details"
-                >
-                  <div className="flex flex-col">
-                    <span className="font-medium text-foreground">#{order.orderNumber}</span>
-                    <Badge
-                      variant="secondary"
-                      className={cn(
-                        "mt-0.5 w-fit text-[11px] font-normal",
-                        isOnline && "bg-primary/10 text-primary",
-                      )}
-                    >
-                      {order.type.replace("_", " ")}
-                    </Badge>
-                  </div>
-                  <div className="flex items-center gap-1">
-                    <span className="font-medium tabular-nums text-foreground">
+                <div key={order.id} className="flex items-center gap-1 py-2.5 text-sm">
+                  <button
+                    type="button"
+                    onClick={() => setViewingOrderId(order.id)}
+                    className="flex min-w-0 flex-1 items-center justify-between gap-3 rounded-md text-left transition hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                    title="View order details"
+                  >
+                    <div className="flex min-w-0 flex-col">
+                      <span className="font-medium text-foreground">#{order.orderNumber}</span>
+                      <Badge
+                        variant="secondary"
+                        className={cn(
+                          "mt-0.5 w-fit text-[11px] font-normal",
+                          isOnline && "bg-primary/10 text-primary",
+                        )}
+                      >
+                        {order.type.replace("_", " ")}
+                      </Badge>
+                    </div>
+                    <span className="shrink-0 font-medium tabular-nums text-foreground">
                       {formatCurrency(order.totalAmount)}
                     </span>
+                  </button>
+                  <div className="shrink-0">
                     <RefundDialog
                       branchId={branchId}
                       orderId={order.id}
@@ -335,15 +377,15 @@ export default function DashboardPage() {
                       maxAmount={Number(order.totalAmount)}
                     />
                   </div>
-                </button>
+                </div>
               );
             })}
           </div>
         </Card>
 
-        <Card {...slot("card", "channels", "flex flex-col gap-3 p-6 lg:col-span-1")}>
-          <h2 className="flex items-center gap-2 text-[18px] font-medium text-foreground">
-            <ReceiptText className="h-[18px] w-[18px] text-muted-foreground" />
+        <Card {...slot("card", "channels", "flex flex-col gap-3 border-[#d8ddd6] bg-[#fbfaf5] p-5 shadow-sm lg:col-span-1 dark:border-[#31534a] dark:bg-[#183b35]")}>
+          <h2 className="flex items-center gap-2 text-[18px] font-semibold text-[#102521] dark:text-[#fbfaf5]">
+            <ReceiptText className="h-[18px] w-[18px] text-[#11795f] dark:text-[#b8df5b]" />
             Order channels
           </h2>
           <p className="text-xs text-muted-foreground">Today, self-serve vs staff-entered</p>

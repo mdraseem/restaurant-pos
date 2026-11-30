@@ -9,7 +9,7 @@ import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api, ApiError } from "@/lib/api";
-import { formatCurrency } from "@/lib/format";
+import { useMoney } from "@/hooks/use-money";
 import { cn } from "@/lib/utils";
 
 const err = (e: unknown) => (e instanceof ApiError ? e.message : "Something went wrong");
@@ -27,6 +27,7 @@ interface BudgetView {
 }
 
 export function BudgetsTab({ branchId }: { branchId: string | null }) {
+  const formatCurrency = useMoney();
   const qc = useQueryClient();
   const [month, setMonth] = useState(thisMonth);
   const [category, setCategory] = useState("");
@@ -149,6 +150,7 @@ interface BankView {
 interface Candidate { id: string; category: string; amount: string; spentOn: string; note: string | null }
 
 export function BankTab({ branchId }: { branchId: string | null }) {
+  const formatCurrency = useMoney();
   const qc = useQueryClient();
   const fileRef = useRef<HTMLInputElement>(null);
   const [picking, setPicking] = useState<string | null>(null);
@@ -307,6 +309,7 @@ interface BalanceSheet {
 }
 
 function Line({ label, amount, strong }: { label: string; amount: number; strong?: boolean }) {
+  const formatCurrency = useMoney();
   return (
     <div className={cn("flex justify-between py-1.5 text-sm", strong && "border-t border-border font-semibold")}>
       <span className={strong ? "" : "text-muted-foreground"}>{label}</span>

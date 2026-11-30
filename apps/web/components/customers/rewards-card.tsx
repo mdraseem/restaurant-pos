@@ -4,7 +4,7 @@ import { Gift } from "lucide-react";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useCustomerRewards } from "@/hooks/use-customers";
-import { formatCurrency } from "@/lib/format";
+import { useMoney } from "@/hooks/use-money";
 
 const REASON: Record<string, string> = {
   REFERRAL_REFERRER: "Friend's first order",
@@ -14,6 +14,7 @@ const REASON: Record<string, string> = {
 };
 
 export function RewardsCard({ branchId, customerId }: { branchId: string | null; customerId: string }) {
+  const formatCurrency = useMoney();
   const { data, isLoading, isError } = useCustomerRewards(branchId, customerId);
   if (isLoading) return <Skeleton className="h-40 rounded-2xl" />;
   if (isError || !data) return null;

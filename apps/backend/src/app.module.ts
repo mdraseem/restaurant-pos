@@ -34,7 +34,7 @@ import { CustomersModule } from './modules/customers/customers.module';
 import { GiftCardsModule } from './modules/gift-cards/gift-cards.module';
 import { InventoryModule } from './modules/inventory/inventory.module';
 import { SettingsModule } from './modules/settings/settings.module';
-import { SyncModule } from './sync/sync.module';
+import { StandaloneSyncSafetyCheck } from './standalone-sync-safety';
 import { UsersModule } from './modules/users/users.module';
 import { PermissionsModule } from './permissions/permissions.module';
 import { AuditModule } from './audit/audit.module';
@@ -45,6 +45,8 @@ import { IntegrationsModule } from './integrations/integrations.module';
 import { McpModule } from './mcp/mcp.module';
 import { SystemModule } from './system/system.module';
 import { VerifactuModule } from './modules/verifactu/verifactu.module';
+import { TaxProfilesModule } from './modules/tax-profiles/tax-profiles.module';
+import { CashShiftsModule } from './modules/cash-shifts/cash-shifts.module';
 
 @Module({
   imports: [
@@ -79,8 +81,9 @@ import { VerifactuModule } from './modules/verifactu/verifactu.module';
     GiftCardsModule,
     InventoryModule,
     SettingsModule,
-    SyncModule,
     VerifactuModule,
+    TaxProfilesModule,
+    CashShiftsModule,
     UsersModule,
     PermissionsModule,
     AuditModule,
@@ -94,6 +97,7 @@ import { VerifactuModule } from './modules/verifactu/verifactu.module';
   controllers: [AppController],
   providers: [
     AppService,
+    StandaloneSyncSafetyCheck,
     { provide: APP_GUARD, useClass: ThrottlerGuard },
     { provide: APP_FILTER, useClass: PrismaExceptionFilter },
   ],

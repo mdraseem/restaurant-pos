@@ -148,7 +148,7 @@ export default function OperationsPage() {
   const { branchId } = useBranch();
   const [tab, setTab] = useState<"equipment" | "documents">("equipment");
   return (
-    <div className="flex flex-col gap-6">
+    <div className="kitchnlive-management flex flex-col gap-6">
       <div>
         <h1 className="text-[32px] font-semibold tracking-tight text-foreground">Operations</h1>
         <p className="text-sm text-muted-foreground">Equipment servicing and your digital documents</p>

@@ -74,7 +74,7 @@ export function TicketCard({ ticket, branchId }: { ticket: KotTicket; branchId: 
   return (
     <Card
       className={cn(
-        "flex shrink-0 flex-col gap-3 p-4",
+        "flex shrink-0 flex-col gap-3 border-[var(--kitchnlive-border)] bg-card p-4 shadow-sm",
         (isLate || ticket.isPriority) && "border-warning/50 ring-1 ring-warning/30",
         isFresh && "border-primary ring-2 ring-primary/40 motion-safe:animate-pulse",
       )}
@@ -109,18 +109,18 @@ export function TicketCard({ ticket, branchId }: { ticket: KotTicket; branchId: 
       <button
         type="button"
         onClick={() => setDetailsOpen(true)}
-        className="flex items-center justify-between rounded-md text-left transition hover:opacity-80"
+        className="flex min-h-11 items-center justify-between rounded-md text-left transition hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--kitchnlive-green)]"
         title="View customer details"
       >
         <div>
-          <p className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
+          <p className="flex items-center gap-1.5 font-kitchnlive-mono text-base font-semibold text-foreground">
             #{ticket.order.orderNumber}
             {ticket.isPriority && <Star className="h-3.5 w-3.5 fill-warning text-warning" />}
             {ticket.order.channel === "ONLINE" && (
               <Globe className="h-3.5 w-3.5 text-muted-foreground" aria-label="Online order" />
             )}
           </p>
-          <p className="text-xs text-muted-foreground">
+          <p className="mt-0.5 text-xs text-muted-foreground">
             {ticket.order.table ? `Table ${ticket.order.table.number}` : ticket.order.type}
             {ticket.station && ` · ${ticket.station.name}`}
             {customerDisplayName(ticket.order) && ` · ${customerDisplayName(ticket.order)}`}
@@ -145,8 +145,8 @@ export function TicketCard({ ticket, branchId }: { ticket: KotTicket; branchId: 
 
       <div className="flex flex-col gap-2 border-t border-border pt-3">
         {ticket.items.map((item) => (
-          <div key={item.id} className="text-sm">
-            <p className="font-medium text-foreground">
+          <div key={item.id} className="rounded-md bg-[color-mix(in_srgb,var(--kitchnlive-paper),transparent_36%)] px-2.5 py-2 text-sm dark:bg-secondary/55">
+            <p className="font-semibold leading-snug text-foreground">
               {item.orderItem.quantity}× {item.orderItem.nameSnapshot}
             </p>
             {item.orderItem.modifiers.length > 0 && (
@@ -163,10 +163,10 @@ export function TicketCard({ ticket, branchId }: { ticket: KotTicket; branchId: 
         ))}
       </div>
 
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-2 border-t border-border pt-3">
         {nextStatus && (
           <Button
-            className="h-12 flex-1 text-base"
+            className="h-12 flex-1 bg-[var(--kitchnlive-green)] text-base text-[var(--kitchnlive-cream)] hover:bg-[var(--kitchnlive-deep-green)]"
             disabled={updateStatus.isPending}
             onClick={() =>
               updateStatus.mutate(

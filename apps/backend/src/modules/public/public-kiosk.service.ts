@@ -4,11 +4,12 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { resolveTaxLabel, type KioskOrderDto } from '@nodedr-restaurant/types';
+import { type KioskOrderDto } from '@nodedr-restaurant/types';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { OrdersService } from '../orders/orders.service';
 import { PublicMenuService } from './public-menu.service';
+import { resolvePublicFinancialMetadata } from './public-financial-metadata';
 
 const SERVICE_LABEL = { DINE_IN: 'Dine-in', TAKEAWAY: 'Takeaway' } as const;
 const MAX_ORDER_ATTEMPTS = 3;
@@ -35,7 +36,30 @@ export class PublicKioskService {
     }
     const branch = await this.prisma.branch.findUnique({
       where: { kioskToken },
-      include: { restaurant: true },
+      include: {
+        restaurant: {
+          select: {
+            name: true,
+            logoUrl: true,
+            currency: true,
+            timezone: true,
+          },
+        },
+        taxProfileVersions: {
+          where: { retiredAt: null },
+          orderBy: { version: 'desc' },
+          take: 1,
+          select: {
+            country: true,
+            currency: true,
+            locale: true,
+            timezone: true,
+            taxRegime: true,
+            taxMode: true,
+            standardTaxRate: true,
+          },
+        },
+      },
     });
     if (!branch || !branch.isActive) {
       throw new NotFoundException('This kiosk is not available');
@@ -45,15 +69,26 @@ export class PublicKioskService {
 
   async getMenu(kioskToken: string) {
     const branch = await this.resolveBranch(kioskToken);
+    const financial = resolvePublicFinancialMetadata({
+      activeProfile: branch.taxProfileVersions?.[0] ?? null,
+      legacyBranch: {
+        country: branch.country,
+        currency: branch.restaurant.currency,
+        locale: `en-${branch.country}`,
+        timezone: branch.restaurant.timezone,
+        taxRegime: branch.taxRegime,
+        taxMode: branch.taxMode,
+        taxId: branch.taxId,
+        gstNumber: branch.gstNumber,
+        taxLabel: branch.taxLabel,
+      },
+    });
     const categories = await this.publicMenu.menuCategoriesForBranch(branch.id);
     return {
       restaurantName: branch.restaurant.name,
       branchName: branch.name,
       logoUrl: branch.restaurant.logoUrl ?? null,
-      currency: branch.restaurant.currency,
-      country: branch.country,
-      taxMode: branch.taxMode,
-      taxLabel: resolveTaxLabel(branch.taxRegime, branch.taxLabel),
+      ...financial,
       services: {
         dineIn: branch.kioskDineInEnabled,
         takeaway: branch.kioskTakeawayEnabled,

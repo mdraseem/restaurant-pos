@@ -9,6 +9,16 @@ import type {
 } from "@nodedr-restaurant/types";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { getOperationalInvalidationKeys } from "@/lib/operational-sync";
+
+function invalidateTableOperationalViews(
+  queryClient: ReturnType<typeof useQueryClient>,
+  branchId: string | null,
+) {
+  getOperationalInvalidationKeys(branchId, "TABLE_STATUS_CHANGED").forEach((queryKey) =>
+    queryClient.invalidateQueries({ queryKey }),
+  );
+}
 
 export interface RestaurantTable {
   id: string;
@@ -108,7 +118,7 @@ export function useUpdateTableStatus(branchId: string | null) {
   return useMutation({
     mutationFn: ({ id, status }: { id: string; status: TableStatusDto }) =>
       api.patch(`/tables/${id}/status?branchId=${branchId}`, { status }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["floors", branchId] }),
+    onSuccess: () => invalidateTableOperationalViews(queryClient, branchId),
   });
 }
 

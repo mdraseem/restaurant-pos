@@ -18,7 +18,6 @@ import type { ReceiptVerifactu } from './escpos-receipt';
 import {
   resolveTaxIdLabel,
   resolveTaxLabel,
-  TAX_REGIME_PRESETS,
   type TaxMode,
   type TaxRegime,
 } from '@nodedr-restaurant/types';
@@ -29,6 +28,35 @@ const CURRENCY_SYMBOLS: Record<string, string> = {
   EUR: '€',
   GBP: '£',
 };
+
+export interface HtmlReceiptFinancialContext {
+  currency: string;
+  locale?: string;
+  timezone?: string;
+  taxRegime: string;
+  taxMode: TaxMode;
+  taxIdentifier: string | null;
+  /** Legacy compatibility only; profile-backed CUSTOM labels are not snapshotted. */
+  taxLabel: string | null;
+}
+
+function taxPresentation(financial: HtmlReceiptFinancialContext) {
+  if (financial.taxRegime === 'AU_GST') {
+    return {
+      label: 'GST',
+      identifierLabel: 'ABN',
+      identifier: financial.taxIdentifier,
+      splitCgstSgst: false,
+    };
+  }
+
+  return {
+    label: resolveTaxLabel(financial.taxRegime as TaxRegime, financial.taxLabel),
+    identifierLabel: resolveTaxIdLabel(financial.taxRegime as TaxRegime),
+    identifier: financial.taxIdentifier,
+    splitCgstSgst: financial.taxRegime === 'INDIA_GST',
+  };
+}
 
 function esc(value: string | number | null | undefined): string {
   return String(value ?? '').replace(
@@ -81,7 +109,7 @@ interface ReceiptOrder {
 export function buildReceiptHtml({
   restaurantName,
   branch,
-  currency,
+  financial,
   order,
 }: {
   restaurantName: string;
@@ -89,26 +117,22 @@ export function buildReceiptHtml({
     name: string;
     address: string | null;
     phone: string | null;
-    gstNumber: string | null;
-    taxRegime: TaxRegime;
-    taxMode: TaxMode;
-    taxLabel: string | null;
-    taxId: string | null;
   };
-  currency: string;
+  financial: HtmlReceiptFinancialContext;
   order: ReceiptOrder;
 }): string {
-  const sym = CURRENCY_SYMBOLS[currency] ?? `${currency} `;
+  const sym =
+    financial.currency === 'AUD'
+      ? 'A$'
+      : (CURRENCY_SYMBOLS[financial.currency] ?? `${financial.currency} `);
   const money = (n: number) => `${sym}${Number(n).toFixed(2)}`;
-  const dateStr = new Date(order.createdAt).toLocaleString();
-  const taxLabel = resolveTaxLabel(branch.taxRegime, branch.taxLabel);
-  // gstNumber is the pre-multi-region field every India install already
-  // has populated; taxId is the new generic one. India falls back to the
-  // old field so nothing already printed on file goes blank.
-  const taxIdValue =
-    branch.taxId ||
-    (branch.taxRegime === 'INDIA_GST' ? branch.gstNumber : null);
-  const taxIdLabel = resolveTaxIdLabel(branch.taxRegime);
+  const dateStr =
+    financial.locale && financial.timezone
+      ? new Date(order.createdAt).toLocaleString(financial.locale, {
+          timeZone: financial.timezone,
+        })
+      : new Date(order.createdAt).toLocaleString();
+  const tax = taxPresentation(financial);
 
   const itemRows = order.items
     .map((item) => {
@@ -119,7 +143,7 @@ export function buildReceiptHtml({
         <tr>
           <td>${esc(item.nameSnapshot)}${modifierLines}${
             Number(item.taxRateSnapshot) > 0
-              ? `<div class="sub">${esc(taxLabel)} @ ${item.taxRateSnapshot}%</div>`
+              ? `<div class="sub">${esc(tax.label)} @ ${item.taxRateSnapshot}%</div>`
               : ''
           }</td>
           <td class="num">${item.quantity}</td>
@@ -130,7 +154,7 @@ export function buildReceiptHtml({
     .join('');
 
   const totalRows: [string, string][] = [];
-  if (branch.taxMode === 'EXCLUSIVE') {
+  if (financial.taxMode === 'EXCLUSIVE') {
     // US-style: show the pre-tax subtotal, then add tax as its own line —
     // order.subtotal/taxAmount are unchanged, this only reslices the
     // display (see pricing.ts: the stored subtotal already has tax baked
@@ -146,7 +170,7 @@ export function buildReceiptHtml({
       ]);
     }
     if (order.taxAmount > 0) {
-      totalRows.push([taxLabel, money(order.taxAmount)]);
+      totalRows.push([tax.label, money(order.taxAmount)]);
     }
   } else {
     totalRows.push(['Subtotal', money(order.subtotal)]);
@@ -161,13 +185,13 @@ export function buildReceiptHtml({
     if (order.taxAmount > 0) {
       // Prices are tax-inclusive (see ARCHITECTURE.md) — this is a breakup
       // of tax already inside the total above, not an additional charge.
-      if (TAX_REGIME_PRESETS[branch.taxRegime].splitCgstSgst) {
+      if (tax.splitCgstSgst) {
         const half =
           Math.round((order.taxAmount / 2 + Number.EPSILON) * 100) / 100;
         totalRows.push(['CGST (incl.)', money(half)]);
         totalRows.push(['SGST (incl.)', money(order.taxAmount - half)]);
       } else {
-        totalRows.push([`${taxLabel} (incl.)`, money(order.taxAmount)]);
+        totalRows.push([`${tax.label} (incl.)`, money(order.taxAmount)]);
       }
     }
   }
@@ -242,7 +266,7 @@ export function buildReceiptHtml({
     <p class="center muted">
       ${esc(branch.name)}${branch.address ? `<br>${esc(branch.address)}` : ''}
       ${branch.phone ? `<br>Ph: ${esc(branch.phone)}` : ''}
-      ${taxIdValue ? `<br>${esc(taxIdLabel)}: ${esc(taxIdValue)}` : ''}
+      ${tax.identifier ? `<br>${esc(tax.identifierLabel)}: ${esc(tax.identifier)}` : ''}
     </p>
     <hr class="rule">
     <p class="muted">

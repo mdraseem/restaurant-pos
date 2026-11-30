@@ -10,6 +10,7 @@ import type {
 } from '@nodedr-restaurant/types';
 import { NotificationsService } from '../../notifications/notifications.service';
 import { PrismaService } from '../../prisma/prisma.service';
+import { lockBranchRestaurantFinancialState } from '../../common/financial/restaurant-coordination';
 import { RealtimeGateway } from '../../realtime/realtime.gateway';
 import { WebhooksService } from '../webhooks/webhooks.service';
 
@@ -82,6 +83,15 @@ export class ReservationsService {
       : false;
 
     const created = await this.prisma.$transaction(async (tx) => {
+      await lockBranchRestaurantFinancialState(tx, branchId);
+      if (dto.tableId) {
+        const table = await tx.table.findFirst({
+          where: { id: dto.tableId, floor: { branchId } },
+          select: { id: true },
+        });
+        if (!table)
+          throw new BadRequestException('Table is invalid for this branch');
+      }
       const reservation = await tx.reservation.create({
         data: {
           ...dto,

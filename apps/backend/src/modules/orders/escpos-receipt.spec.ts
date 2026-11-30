@@ -186,6 +186,114 @@ describe('receipt job', () => {
   });
 });
 
+describe('receipt financial context', () => {
+  it('uses a saved Australian context instead of conflicting Indian branch settings', () => {
+    const job = buildReceiptEscPosJob({
+      restaurantName: 'Australian Test Restaurant',
+      currency: 'INR',
+      branch: {
+        ...base.branch,
+        gstNumber: '27ABCDE1234F1Z5',
+      },
+      financial: {
+        currency: 'AUD',
+        locale: 'en-AU',
+        timezone: 'Australia/Melbourne',
+        taxRegime: 'AU_GST',
+        taxMode: 'INCLUSIVE',
+        taxIdentifier: '518 247 536 12',
+        taxLabel: null,
+      },
+      order: {
+        ...order,
+        subtotal: 11,
+        taxAmount: 1,
+        totalAmount: 11,
+        items: [
+          {
+            ...order.items[0],
+            quantity: 1,
+            unitPriceSnapshot: 11,
+            lineTotal: 11,
+          },
+        ],
+      },
+      profile: resolveProfile({ codepage: 'CP437' }),
+    });
+    const { text } = readJob(job.buffer, 'CP437');
+
+    expect(text).toContain('A$11.00');
+    expect(text).toContain('GST @ 10%');
+    expect(text).toContain('GST (incl.)');
+    expect(text).toContain('ABN: 518 247 536 12');
+    expect(text).not.toContain('CGST');
+    expect(text).not.toContain('SGST');
+    expect(text).not.toContain('GSTIN');
+  });
+
+  it('uses saved Indian context, safe INR formatting, and split GST', () => {
+    const job = buildReceiptEscPosJob({
+      restaurantName: 'India Test Restaurant',
+      currency: 'AUD',
+      branch,
+      financial: {
+        currency: 'INR',
+        locale: 'en-IN',
+        timezone: 'Asia/Kolkata',
+        taxRegime: 'INDIA_GST',
+        taxMode: 'INCLUSIVE',
+        taxIdentifier: '27ABCDE1234F1Z5',
+        taxLabel: null,
+      },
+      order,
+    });
+    const { text } = readJob(job.buffer);
+
+    expect(text).toContain('Rs.31.40');
+    expect(text).toContain('GSTIN: 27ABCDE1234F1Z5');
+    expect(text).toContain('CGST (incl.)');
+    expect(text).toContain('SGST (incl.)');
+  });
+
+  it('uses saved locale and timezone while legacy jobs retain supplied formatting', () => {
+    const saved = readJob(
+      buildReceiptEscPosJob({
+        restaurantName: 'Australian Test Restaurant',
+        currency: 'INR',
+        branch: base.branch,
+        financial: {
+          currency: 'AUD',
+          locale: 'en-AU',
+          timezone: 'Australia/Melbourne',
+          taxRegime: 'AU_GST',
+          taxMode: 'INCLUSIVE',
+          taxIdentifier: null,
+          taxLabel: null,
+        },
+        order,
+      }).buffer,
+    ).text;
+    const legacy = readJob(
+      buildReceiptEscPosJob({
+        restaurantName: 'Legacy',
+        currency: 'INR',
+        branch: base.branch,
+        order,
+        ...fmt,
+      }).buffer,
+    ).text;
+
+    expect(saved).toContain(
+      order.createdAt.toLocaleString('en-AU', {
+        timeZone: 'Australia/Melbourne',
+      }),
+    );
+    expect(legacy).toContain(
+      order.createdAt.toLocaleString(fmt.locale, { timeZone: fmt.timeZone }),
+    );
+  });
+});
+
 describe('kitchen ticket job', () => {
   const kot = {
     orderNumber: '20261018-0042',

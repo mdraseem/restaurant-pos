@@ -18,7 +18,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useIngredients, useCreatePurchaseOrder, useSuppliers } from "@/hooks/use-inventory";
 import { ApiError } from "@/lib/api";
-import { formatCurrency } from "@/lib/format";
+import { useMoney } from "@/hooks/use-money";
 
 interface Row {
   ingredientId: string;
@@ -29,6 +29,7 @@ interface Row {
 const emptyRow: Row = { ingredientId: "", quantityOrdered: "", unitCost: "" };
 
 export function CreatePoDialog({ branchId }: { branchId: string | null }) {
+  const formatCurrency = useMoney();
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [supplierId, setSupplierId] = useState("");

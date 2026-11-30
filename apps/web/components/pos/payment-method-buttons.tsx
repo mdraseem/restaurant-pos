@@ -53,10 +53,10 @@ export function PaymentMethodButtons<T extends string>({
             aria-checked={active}
             onClick={() => onChange(m)}
             className={cn(
-              "flex flex-col items-center gap-1 rounded-xl border px-2 py-2.5 text-xs font-medium transition-colors",
+              "flex min-h-14 flex-col items-center justify-center gap-1 rounded-[var(--kitchnlive-radius-sm)] border px-2 py-2.5 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--kitchnlive-lime)]",
               active
-                ? "border-primary bg-primary/10 text-foreground shadow-sm"
-                : "border-border text-muted-foreground hover:bg-secondary hover:text-foreground",
+                ? "border-[var(--kitchnlive-green)] bg-[var(--kitchnlive-green)]/12 text-[var(--kitchnlive-ink)] shadow-sm dark:text-[var(--kitchnlive-cream)]"
+                : "border-[var(--kitchnlive-border)] text-[var(--kitchnlive-muted)] hover:bg-[var(--kitchnlive-paper)] hover:text-[var(--kitchnlive-ink)] dark:border-[#31534a] dark:text-[#c7d3cd] dark:hover:bg-[#183b35] dark:hover:text-[var(--kitchnlive-cream)]",
             )}
           >
             <Icon className="h-[18px] w-[18px]" />

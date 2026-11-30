@@ -11,7 +11,7 @@ import {
 import { useMergeOrder, useOpenOrders } from "@/hooks/use-orders";
 import type { RestaurantTable } from "@/hooks/use-tables";
 import { ApiError } from "@/lib/api";
-import { formatCurrency } from "@/lib/format";
+import { useMoney } from "@/hooks/use-money";
 
 export function MergeTableDialog({
   branchId,
@@ -26,6 +26,7 @@ export function MergeTableDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
+  const formatCurrency = useMoney();
   const { data: openOrders } = useOpenOrders(branchId);
   const merge = useMergeOrder(branchId);
 

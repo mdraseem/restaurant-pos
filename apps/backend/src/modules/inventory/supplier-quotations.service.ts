@@ -8,6 +8,7 @@ import type {
   SupplierQuotationDto,
 } from '@nodedr-restaurant/types';
 import { PrismaService } from '../../prisma/prisma.service';
+import { lockBranchRestaurantFinancialState } from '../../common/financial/restaurant-coordination';
 
 const NEXT_STATUS: Record<QuotationStatus, QuotationStatus[]> = {
   DRAFT: ['RECEIVED'],
@@ -79,62 +80,66 @@ export class SupplierQuotationsService {
     userId: string,
     dto: SupplierQuotationDto,
   ) {
-    const supplier = await this.prisma.supplier.findFirst({
-      where: { id: dto.supplierId, branchId },
-    });
-    if (!supplier)
-      throw new BadRequestException('Supplier not found in this branch');
+    return this.prisma.$transaction(async (tx) => {
+      await lockBranchRestaurantFinancialState(tx, branchId);
+      const supplier = await tx.supplier.findFirst({
+        where: { id: dto.supplierId, branchId },
+      });
+      if (!supplier)
+        throw new BadRequestException('Supplier not found in this branch');
 
-    const ingredientIds = dto.items.map((i) => i.ingredientId);
-    const ingredientCount = await this.prisma.ingredient.count({
-      where: { id: { in: ingredientIds }, branchId },
-    });
-    if (ingredientCount !== new Set(ingredientIds).size) {
-      throw new BadRequestException(
-        'One or more ingredients not found in this branch',
-      );
-    }
+      const ingredientIds = dto.items.map((i) => i.ingredientId);
+      const ingredientCount = await tx.ingredient.count({
+        where: { id: { in: ingredientIds }, branchId },
+      });
+      if (ingredientCount !== new Set(ingredientIds).size) {
+        throw new BadRequestException(
+          'One or more ingredients not found in this branch',
+        );
+      }
 
-    const quotationNumber = await this.nextQuotationNumber(branchId);
+      const count = await tx.supplierQuotation.count({ where: { branchId } });
+      const quotationNumber = `QT-${String(count + 1).padStart(4, '0')}`;
 
-    return this.prisma.supplierQuotation.create({
-      data: {
-        branchId,
-        supplierId: dto.supplierId,
-        quotationNumber,
-        validUntil: dto.validUntil,
-        notes: dto.notes,
-        createdById: userId,
-        items: {
-          create: dto.items.map((i) => ({
-            ingredientId: i.ingredientId,
-            quantityQuoted: i.quantityQuoted,
-            unitPrice: i.unitPrice,
-          })),
+      return tx.supplierQuotation.create({
+        data: {
+          branchId,
+          supplierId: dto.supplierId,
+          quotationNumber,
+          validUntil: dto.validUntil,
+          notes: dto.notes,
+          createdById: userId,
+          items: {
+            create: dto.items.map((i) => ({
+              ingredientId: i.ingredientId,
+              quantityQuoted: i.quantityQuoted,
+              unitPrice: i.unitPrice,
+            })),
+          },
         },
-      },
-      include: { items: true },
+        include: { items: true },
+      });
     });
   }
 
   async updateStatus(branchId: string, id: string, status: QuotationStatus) {
-    const quotation = await this.getQuotation(branchId, id);
-    const allowed = NEXT_STATUS[quotation.status];
-    if (!allowed.includes(status)) {
-      throw new BadRequestException(
-        `Cannot move quotation from ${quotation.status} to ${status}`,
-      );
-    }
-    return this.prisma.supplierQuotation.update({
-      where: { id },
-      data: { status },
+    return this.prisma.$transaction(async (tx) => {
+      await lockBranchRestaurantFinancialState(tx, branchId);
+      const quotation = await tx.supplierQuotation.findFirst({
+        where: { id, branchId },
+      });
+      if (!quotation)
+        throw new NotFoundException('Supplier quotation not found');
+      const allowed = NEXT_STATUS[quotation.status];
+      if (!allowed.includes(status)) {
+        throw new BadRequestException(
+          `Cannot move quotation from ${quotation.status} to ${status}`,
+        );
+      }
+      return tx.supplierQuotation.update({
+        where: { id },
+        data: { status },
+      });
     });
-  }
-
-  private async nextQuotationNumber(branchId: string): Promise<string> {
-    const count = await this.prisma.supplierQuotation.count({
-      where: { branchId },
-    });
-    return `QT-${String(count + 1).padStart(4, '0')}`;
   }
 }

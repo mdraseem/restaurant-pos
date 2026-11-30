@@ -25,7 +25,7 @@ const KEY: IntegrationKeyContext = {
   scopes: ['orders:write', 'orders:read', 'orders:read_customer', 'menu:read'],
 };
 
-function build(opts: { zones?: boolean } = {}) {
+function build(opts: { zones?: boolean; onlineMinimum?: number } = {}) {
   const orders: any[] = [];
   const menuItem = {
     id: 'm1',
@@ -39,7 +39,37 @@ function build(opts: { zones?: boolean } = {}) {
   const customers: any[] = [];
 
   const tx = {
+    $queryRaw: jest.fn(async () => [{ value: '0' }]),
+    branch: {
+      findUniqueOrThrow: jest.fn(async () => ({
+        restaurantId: 'r1',
+        country: 'IN',
+        taxRegime: 'INDIA_GST',
+        taxMode: 'INCLUSIVE',
+        taxId: null,
+        gstNumber: null,
+        restaurant: {
+          currency: 'INR',
+          timezone: 'Asia/Kolkata',
+          onlineMinOrderAmount: opts.onlineMinimum ?? 0,
+        },
+      })),
+    },
+    deliveryZone: {
+      count: jest.fn(async () => (opts.zones ? 1 : 0)),
+      findFirst: jest.fn(async () => ({
+        id: 'z1',
+        name: 'Central',
+        fee: dec(40),
+        minOrderAmount: dec(100),
+        etaMinutes: 30,
+      })),
+    },
+    branchTaxProfileVersion: {
+      findFirst: jest.fn(async () => null),
+    },
     order: {
+      findFirst: jest.fn(async () => null),
       create: jest.fn(async ({ data }: any) => {
         const row = {
           id: `o${orders.length + 1}`,
@@ -142,12 +172,23 @@ function build(opts: { zones?: boolean } = {}) {
         );
         if (!row) return null;
         const customer = customers.find((c) => c.id === row.customerId);
-        return { ...row, customer: customer ?? null };
+        return {
+          ...row,
+          customer: customer ?? null,
+          financialContext: null,
+          branch: { country: 'IN', restaurant: { currency: 'INR' } },
+        };
       }),
     },
     $transaction: jest.fn(async (fn: any) => fn(tx)),
   };
 
+  Object.assign(tx, {
+    menuItem: prisma.menuItem,
+    modifier: prisma.modifier,
+    menuItemModifierGroup: prisma.menuItemModifierGroup,
+    customer: prisma.customer,
+  });
   const ordersService = new OrdersService(
     prisma,
     { emitToBranch: jest.fn() } as never,
@@ -157,6 +198,9 @@ function build(opts: { zones?: boolean } = {}) {
     { notifyByPermission: jest.fn() } as never,
     {} as never,
     { emitForBranch: jest.fn() } as never,
+    {} as never,
+    {} as never,
+    {} as never,
     {} as never,
     {} as never,
   );
@@ -182,6 +226,15 @@ const body = (over: Record<string, unknown> = {}) =>
   });
 
 describe('Integration API order flow', () => {
+  it('enforces the transaction-read restaurant minimum', async () => {
+    const { service, prisma, tx, orders } = build({ onlineMinimum: 1000 });
+    await expect(service.createOrder(KEY, BRANCH, body())).rejects.toThrow(
+      'Minimum order',
+    );
+    expect(prisma.restaurant.findUniqueOrThrow).not.toHaveBeenCalled();
+    expect(tx.order.create).not.toHaveBeenCalled();
+    expect(orders).toHaveLength(0);
+  });
   it('persists the delivery address and phone, and the customer email', async () => {
     const { service, orders, customers } = build();
     await service.createOrder(KEY, BRANCH, body());

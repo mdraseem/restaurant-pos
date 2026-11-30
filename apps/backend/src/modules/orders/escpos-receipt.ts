@@ -12,7 +12,6 @@
 import {
   resolveTaxIdLabel,
   resolveTaxLabel,
-  TAX_REGIME_PRESETS,
   type TaxMode,
   type TaxRegime,
 } from '@nodedr-restaurant/types';
@@ -28,6 +27,8 @@ export { resolveProfile, type PrinterProfile } from './escpos/encoder';
 // Preferred symbol first; used only when the selected code page can print it,
 // otherwise the ISO-style code after it (never a '?').
 const CURRENCY_SYMBOLS: Record<string, [string, string]> = {
+  // `A$` is ASCII and therefore safe across all supported printer code pages.
+  AUD: ['A$', 'AUD '],
   INR: ['Rs.', 'Rs.'],
   USD: ['$', 'USD '],
   EUR: ['\u20ac', 'EUR '],
@@ -94,6 +95,41 @@ export interface EscposReceiptOrder {
   }[];
 }
 
+/**
+ * Financial presentation captured for an order. This is deliberately separate
+ * from the branch's current settings: historical receipts must not change when
+ * a branch profile changes later.
+ */
+export interface EscposReceiptFinancialContext {
+  currency: string;
+  locale?: string;
+  timezone?: string;
+  taxRegime: string;
+  taxMode: TaxMode;
+  taxIdentifier: string | null;
+  /** Only supplied for legacy/CUSTOM compatibility. */
+  taxLabel: string | null;
+}
+
+function taxPresentation(context: EscposReceiptFinancialContext) {
+  if (context.taxRegime === 'AU_GST') {
+    return {
+      label: 'GST',
+      identifierLabel: 'ABN',
+      identifier: context.taxIdentifier,
+      splitCgstSgst: false,
+    };
+  }
+
+  const taxRegime = context.taxRegime as TaxRegime;
+  return {
+    label: resolveTaxLabel(taxRegime, context.taxLabel),
+    identifierLabel: resolveTaxIdLabel(taxRegime),
+    identifier: context.taxIdentifier,
+    splitCgstSgst: context.taxRegime === 'INDIA_GST',
+  };
+}
+
 /** "Discount (10%)" when the percentage is known, else plain "Discount". */
 export function discountLabel(percent?: number): string {
   return percent && percent > 0 ? `Discount (${Number(percent)}%)` : 'Discount';
@@ -118,6 +154,7 @@ export function buildReceiptEscPosJob({
   profile = resolveProfile(),
   timeZone,
   locale,
+  financial,
 }: {
   restaurantName: string;
   branch: {
@@ -131,28 +168,43 @@ export function buildReceiptEscPosJob({
     taxId: string | null;
   };
   currency: string;
+  /** Saved order context, when available; overrides current branch settings. */
+  financial?: EscposReceiptFinancialContext;
   order: EscposReceiptOrder;
   /** Also kick the cash drawer (for cash payments). */
   openDrawer?: boolean;
 } & JobFormat): PrintResult {
   const w = new EscposWriter(profile);
-  const sym = currencySymbol(w, currency);
+  // Omit financial only for legacy orders/callers, preserving the former path.
+  const context: EscposReceiptFinancialContext = financial ?? {
+    currency,
+    locale,
+    timezone: timeZone,
+    taxRegime: branch.taxRegime,
+    taxMode: branch.taxMode,
+    taxIdentifier:
+      branch.taxId ||
+      (branch.taxRegime === 'INDIA_GST' ? branch.gstNumber : null),
+    taxLabel: branch.taxLabel,
+  };
+  const tax = taxPresentation(context);
+  const sym = currencySymbol(w, context.currency);
   const money = (n: number) => `${sym}${Number(n).toFixed(2)}`;
-  const taxLabel = resolveTaxLabel(branch.taxRegime, branch.taxLabel);
-  const taxIdValue =
-    branch.taxId ||
-    (branch.taxRegime === 'INDIA_GST' ? branch.gstNumber : null);
-  const taxIdLabel = resolveTaxIdLabel(branch.taxRegime);
 
   w.text(restaurantName, { align: 'center', bold: true, size: 'big' });
   w.text(branch.name, { align: 'center' });
   if (branch.address) w.text(branch.address, { align: 'center' });
   if (branch.phone) w.text(`Ph: ${branch.phone}`, { align: 'center' });
-  if (taxIdValue) {
-    w.text(`${taxIdLabel}: ${taxIdValue}`, { align: 'center' });
+  if (tax.identifier) {
+    w.text(`${tax.identifierLabel}: ${tax.identifier}`, { align: 'center' });
   }
   w.rule();
-  w.text(stamp(order.createdAt, { timeZone, locale }));
+  w.text(
+    stamp(order.createdAt, {
+      timeZone: context.timezone,
+      locale: context.locale,
+    }),
+  );
   w.text(`Order: #${order.orderNumber} - ${order.type.replace('_', ' ')}`);
   if (order.table) w.text(`Table: ${order.table.label}`);
   if (order.customer) {
@@ -171,12 +223,12 @@ export function buildReceiptEscPosJob({
       { indent: 2 },
     );
     if (Number(item.taxRateSnapshot) > 0) {
-      w.text(`  ${taxLabel} @ ${item.taxRateSnapshot}%`);
+      w.text(`  ${tax.label} @ ${item.taxRateSnapshot}%`);
     }
   }
   w.rule();
 
-  if (branch.taxMode === 'EXCLUSIVE') {
+  if (context.taxMode === 'EXCLUSIVE') {
     w.row('Subtotal', money(order.subtotal - order.taxAmount));
     if (order.discountAmount > 0) {
       w.row(
@@ -184,7 +236,7 @@ export function buildReceiptEscPosJob({
         `-${money(order.discountAmount)}`,
       );
     }
-    if (order.taxAmount > 0) w.row(taxLabel, money(order.taxAmount));
+    if (order.taxAmount > 0) w.row(tax.label, money(order.taxAmount));
   } else {
     w.row('Subtotal', money(order.subtotal));
     if (order.discountAmount > 0) {
@@ -196,13 +248,13 @@ export function buildReceiptEscPosJob({
     if (order.taxAmount > 0) {
       // Prices are tax-inclusive - this is a breakup of tax already inside
       // the total above, not an additional charge (see ARCHITECTURE.md).
-      if (TAX_REGIME_PRESETS[branch.taxRegime].splitCgstSgst) {
+      if (tax.splitCgstSgst) {
         const half =
           Math.round((order.taxAmount / 2 + Number.EPSILON) * 100) / 100;
         w.row('CGST (incl.)', money(half));
         w.row('SGST (incl.)', money(order.taxAmount - half));
       } else {
-        w.row(`${taxLabel} (incl.)`, money(order.taxAmount));
+        w.row(`${tax.label} (incl.)`, money(order.taxAmount));
       }
     }
   }

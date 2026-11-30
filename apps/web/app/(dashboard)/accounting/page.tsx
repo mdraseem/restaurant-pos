@@ -9,6 +9,9 @@ import { Skeleton } from "@/components/ui/skeleton";
 import {
   useAccountingActions,
   useBranchOverview,
+  useCashDrawers,
+  useCashShift,
+  useCashShiftActions,
   useClosingPreview,
   useClosings,
   useExpenses,
@@ -16,14 +19,16 @@ import {
   useProfitLoss,
 } from "@/hooks/use-accounting";
 import { useBranch } from "@/hooks/use-branch";
+import { hasPermission, useCurrentUser } from "@/hooks/use-auth";
 import { ApiError } from "@/lib/api";
-import { formatCurrency } from "@/lib/format";
+import { shouldShowCashDrawerForm, validateCashDrawerName } from "@/lib/cash-drawer-creation";
+import { useMoney } from "@/hooks/use-money";
 import { cn } from "@/lib/utils";
 import { BalanceSheetTab, BankTab, BudgetsTab } from "@/components/accounting/finance-tabs";
 
 const iso = (d: Date) => d.toISOString().slice(0, 10);
 const errMsg = (e: unknown) => (e instanceof ApiError ? e.message : "Something went wrong");
-const TABS = ["expenses", "cash close", "profit & loss", "balance sheet", "budgets", "bank", "gst", "branches"] as const;
+const TABS = ["expenses", "cash shifts", "cash close", "profit & loss", "balance sheet", "budgets", "bank", "gst", "branches"] as const;
 type Tab = (typeof TABS)[number];
 
 function monthRange() {
@@ -59,6 +64,7 @@ function Row({ label, value, strong }: { label: string; value: string; strong?: 
 }
 
 function Expenses({ branchId }: { branchId: string | null }) {
+  const formatCurrency = useMoney();
   const [range, setRange] = useState(monthRange);
   const { data, isLoading } = useExpenses(branchId, range.from, range.to);
   const { addExpense, deleteExpense } = useAccountingActions(branchId);
@@ -128,7 +134,77 @@ function Expenses({ branchId }: { branchId: string | null }) {
   );
 }
 
+function CashShifts({ branchId }: { branchId: string | null }) {
+  const formatCurrency = useMoney();
+  const { data: drawers, isLoading } = useCashDrawers(branchId);
+  const { data: currentUser } = useCurrentUser();
+  const [drawerId, setDrawerId] = useState("");
+  const [drawerName, setDrawerName] = useState("");
+  const [terminalLabel, setTerminalLabel] = useState("");
+  const [creatingDrawer, setCreatingDrawer] = useState(false);
+  const [openingFloat, setOpeningFloat] = useState("");
+  const [movement, setMovement] = useState({ type: "PAID_IN" as const, amount: "", reason: "" });
+  const [countedCash, setCountedCash] = useState("");
+  const selectedDrawer = drawers?.find((drawer) => drawer.id === drawerId) ?? drawers?.[0] ?? null;
+  const shiftId = selectedDrawer?.activeShift?.id ?? selectedDrawer?.recentClosedShift?.id ?? null;
+  const { data: shift } = useCashShift(branchId, shiftId);
+  const { createDrawer, openShift, addMovement, closeShift } = useCashShiftActions(branchId);
+  const canManageCash = hasPermission(currentUser?.user, "accounting.manage");
+  const showDrawerForm = shouldShowCashDrawerForm({ drawerCount: drawers?.length ?? 0, drawersLoading: isLoading, creatingDrawer });
+  const expected = shift?.reconciliation.expectedMinor;
+  const movementTypes = ["PAID_IN", "PAID_OUT", "CASH_DROP"] as const;
+  const notify = (message: string) => ({ onSuccess: () => toast.success(message), onError: (error: unknown) => toast.error(errMsg(error)) });
+  const resetDrawerForm = () => { setDrawerName(""); setTerminalLabel(""); setCreatingDrawer(false); };
+  const createNewDrawer = () => {
+    const validationError = validateCashDrawerName(drawerName);
+    if (validationError) return toast.error(validationError);
+    createDrawer.mutate(
+      { name: drawerName.trim(), terminalLabel: terminalLabel.trim() || undefined },
+      {
+        onSuccess: (drawer) => {
+          setDrawerId(drawer.id);
+          resetDrawerForm();
+          toast.success("Cash drawer created");
+        },
+        onError: (error) => toast.error(errMsg(error)),
+      },
+    );
+  };
+
+  return <div className="flex flex-col gap-4">
+    <Card className="grid gap-3 p-4 md:grid-cols-3">
+      <div className="md:col-span-3"><p className="font-medium">Cash drawers and shifts</p><p className="text-sm text-muted-foreground">Cash payments must be assigned to an open drawer shift.</p></div>
+      {drawers && drawers.length > 0 && <div className="flex gap-2"><select className="h-11 min-w-0 flex-1 rounded-md border border-input bg-background px-3" value={selectedDrawer?.id ?? ""} onChange={(event) => setDrawerId(event.target.value)}>{drawers.map((drawer) => <option key={drawer.id} value={drawer.id}>{drawer.name}{drawer.terminalLabel ? ` · ${drawer.terminalLabel}` : ""}{drawer.activeShift ? " · open" : " · closed"}</option>)}</select>{canManageCash && !showDrawerForm && <Button type="button" variant="outline" onClick={() => setCreatingDrawer(true)}>New drawer</Button>}</div>}
+      {showDrawerForm && canManageCash && <div className="grid gap-3 md:col-span-3 md:grid-cols-[1fr_1fr_auto_auto]"><Input aria-label="Drawer name" placeholder="Drawer name" value={drawerName} onChange={(event) => setDrawerName(event.target.value)} /><Input aria-label="Terminal label (optional)" placeholder="Terminal label (optional)" value={terminalLabel} onChange={(event) => setTerminalLabel(event.target.value)} /><Button type="button" disabled={createDrawer.isPending} onClick={createNewDrawer}>{createDrawer.isPending ? "Creating…" : "Create drawer"}</Button>{(drawers?.length ?? 0) > 0 && <Button type="button" variant="outline" disabled={createDrawer.isPending} onClick={resetDrawerForm}>Cancel</Button>}</div>}
+      {selectedDrawer && !shiftId && <><Input inputMode="decimal" placeholder="Opening float" value={openingFloat} onChange={(event) => setOpeningFloat(event.target.value)} /><Button disabled={!(Number(openingFloat) >= 0) || openShift.isPending} onClick={() => openShift.mutate({ drawerId: selectedDrawer.id, openingFloat: Number(openingFloat) }, notify("Cash shift opened"))}>Open shift</Button></>}
+      {isLoading && <Skeleton className="h-11" />}
+    </Card>
+    {shift && <>
+      <Card className="grid gap-2 p-4 sm:grid-cols-2 lg:grid-cols-4">
+        <Row label="Opening float" value={formatCurrency(shift.openingFloat)} />
+        <Row label="Cash received" value={formatCurrency((shift.reconciliation.cashReceivedMinor ?? 0) / 100)} />
+        <Row label="Change given" value={`− ${formatCurrency((shift.reconciliation.changeGivenMinor ?? 0) / 100)}`} />
+        <Row strong label="Expected in drawer" value={formatCurrency((expected ?? 0) / 100)} />
+      </Card>
+      {shift.status === "OPEN" && <Card className="grid gap-3 p-4 md:grid-cols-4">
+        <select className="h-11 rounded-md border border-input bg-background px-3" value={movement.type} onChange={(event) => setMovement({ ...movement, type: event.target.value as typeof movement.type })}>{movementTypes.map((type) => <option key={type} value={type}>{type.replaceAll("_", " ")}</option>)}</select>
+        <Input inputMode="decimal" placeholder="Amount" value={movement.amount} onChange={(event) => setMovement({ ...movement, amount: event.target.value })} />
+        <Input placeholder="Reason" value={movement.reason} onChange={(event) => setMovement({ ...movement, reason: event.target.value })} />
+        <Button disabled={!(Number(movement.amount) > 0) || !movement.reason.trim() || addMovement.isPending} onClick={() => addMovement.mutate({ shiftId: shift.id, type: movement.type, amount: Number(movement.amount), reason: movement.reason.trim(), requestId: crypto.randomUUID() }, notify("Cash movement recorded"))}>Record movement</Button>
+      </Card>}
+      <Card className="flex flex-col gap-3 p-4">
+        {shift.status === "CLOSED" && <p className="text-sm font-medium">Closed shift · expected {formatCurrency(shift.expectedCash ?? "0")} · counted {formatCurrency(shift.countedCash ?? "0")} · variance {formatCurrency(shift.variance ?? "0")}</p>}
+        {shift.status === "OPEN" &&
+        <div className="flex flex-wrap items-center gap-3"><Input className="w-48" inputMode="decimal" placeholder="Physical cash count" value={countedCash} onChange={(event) => setCountedCash(event.target.value)} /><Button variant="destructive" disabled={!(Number(countedCash) >= 0) || closeShift.isPending} onClick={() => closeShift.mutate({ shiftId: shift.id, countedCash: Number(countedCash) }, notify("Cash shift closed"))}>Close and reconcile</Button></div>
+        }
+        <div className="divide-y divide-border">{shift.movements.length ? shift.movements.map((entry) => <div key={entry.id} className="flex justify-between gap-3 py-2 text-sm"><span>{entry.type.replaceAll("_", " ")} · {entry.reason}</span><span>{formatCurrency(entry.amount)}</span></div>) : <p className="py-2 text-sm text-muted-foreground">No manual cash movements in this shift.</p>}</div>
+      </Card>
+    </>}
+  </div>;
+}
+
 function CashClose({ branchId }: { branchId: string | null }) {
+  const formatCurrency = useMoney();
   const [date, setDate] = useState(() => iso(new Date()));
   const [floor, setFloor] = useState("0");
   const [counted, setCounted] = useState("");
@@ -195,6 +271,7 @@ function CashClose({ branchId }: { branchId: string | null }) {
 }
 
 function ProfitLossTab({ branchId }: { branchId: string | null }) {
+  const formatCurrency = useMoney();
   const [range, setRange] = useState(monthRange);
   const { data } = useProfitLoss(branchId, range.from, range.to);
   return (
@@ -222,6 +299,7 @@ function ProfitLossTab({ branchId }: { branchId: string | null }) {
 }
 
 function GstTab({ branchId }: { branchId: string | null }) {
+  const formatCurrency = useMoney();
   const [range, setRange] = useState(monthRange);
   const { data } = useGst(branchId, range.from, range.to);
   return (
@@ -263,6 +341,7 @@ function GstTab({ branchId }: { branchId: string | null }) {
 }
 
 function BranchesTab() {
+  const formatCurrency = useMoney();
   const [range, setRange] = useState(monthRange);
   const { data } = useBranchOverview(range.from, range.to);
   return (
@@ -295,7 +374,7 @@ export default function AccountingPage() {
   const { branchId } = useBranch();
   const [tab, setTab] = useState<Tab>("expenses");
   return (
-    <div className="flex flex-col gap-6">
+    <div className="kitchnlive-management flex flex-col gap-6">
       <div>
         <h1 className="text-[32px] font-semibold tracking-tight text-foreground">Accounting</h1>
         <p className="text-sm text-muted-foreground">Expenses, cash close, profit &amp; loss, balance sheet, budgets, bank reconciliation, tax and branches</p>
@@ -316,6 +395,7 @@ export default function AccountingPage() {
         ))}
       </div>
       {tab === "expenses" && <Expenses branchId={branchId} />}
+      {tab === "cash shifts" && <CashShifts branchId={branchId} />}
       {tab === "cash close" && <CashClose branchId={branchId} />}
       {tab === "profit & loss" && <ProfitLossTab branchId={branchId} />}
       {tab === "balance sheet" && <BalanceSheetTab branchId={branchId} />}

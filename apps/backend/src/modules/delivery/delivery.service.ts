@@ -9,6 +9,8 @@ import type {
   DeliveryZoneUpdateDto,
 } from '@nodedr-restaurant/types';
 import { PrismaService } from '../../prisma/prisma.service';
+import { Prisma } from '@prisma/client';
+import { lockBranchRestaurantFinancialState } from '../../common/financial/restaurant-coordination';
 import { RealtimeGateway } from '../../realtime/realtime.gateway';
 import { WebhooksService } from '../webhooks/webhooks.service';
 
@@ -44,25 +46,39 @@ export class DeliveryService {
   }
 
   async createZone(branchId: string, dto: DeliveryZoneDto) {
-    await this.assertPincodesFree(branchId, dto.pincodes);
-    return this.prisma.deliveryZone.create({ data: { ...dto, branchId } });
+    return this.prisma.$transaction(async (tx) => {
+      await lockBranchRestaurantFinancialState(tx, branchId);
+      await this.assertPincodesFree(branchId, dto.pincodes, undefined, tx);
+      return tx.deliveryZone.create({ data: { ...dto, branchId } });
+    });
   }
 
   async updateZone(branchId: string, id: string, dto: DeliveryZoneUpdateDto) {
-    await this.getZone(branchId, id);
-    if (dto.pincodes) await this.assertPincodesFree(branchId, dto.pincodes, id);
-    return this.prisma.deliveryZone.update({ where: { id }, data: dto });
+    return this.prisma.$transaction(async (tx) => {
+      await lockBranchRestaurantFinancialState(tx, branchId);
+      await this.getZone(branchId, id, tx);
+      if (dto.pincodes)
+        await this.assertPincodesFree(branchId, dto.pincodes, id, tx);
+      return tx.deliveryZone.update({ where: { id }, data: dto });
+    });
   }
 
   async deleteZone(branchId: string, id: string) {
-    await this.getZone(branchId, id);
-    // Orders keep their snapshotted fee; the zone link is set null.
-    await this.prisma.deliveryZone.delete({ where: { id } });
+    await this.prisma.$transaction(async (tx) => {
+      await lockBranchRestaurantFinancialState(tx, branchId);
+      await this.getZone(branchId, id, tx);
+      // Orders keep their snapshotted fee; the zone link is set null.
+      await tx.deliveryZone.delete({ where: { id } });
+    });
     return { ok: true };
   }
 
-  private async getZone(branchId: string, id: string) {
-    const zone = await this.prisma.deliveryZone.findFirst({
+  private async getZone(
+    branchId: string,
+    id: string,
+    db: Prisma.TransactionClient = this.prisma,
+  ) {
+    const zone = await db.deliveryZone.findFirst({
       where: { id, branchId },
     });
     if (!zone) throw new NotFoundException('Delivery zone not found');
@@ -74,8 +90,9 @@ export class DeliveryService {
     branchId: string,
     pincodes: string[],
     exceptId?: string,
+    db: Prisma.TransactionClient = this.prisma,
   ) {
-    const clash = await this.prisma.deliveryZone.findFirst({
+    const clash = await db.deliveryZone.findFirst({
       where: {
         branchId,
         isActive: true,
@@ -184,12 +201,58 @@ export class DeliveryService {
   private async save(
     branchId: string,
     orderId: string,
-    data: Record<string, unknown>,
+    data: {
+      driverId?: string | null;
+      deliveryStatus: DeliveryStatusDto;
+      deliveredAt?: Date;
+    },
   ) {
-    const updated = await this.prisma.order.update({
-      where: { id: orderId },
-      data,
-      include: ORDER_INCLUDE,
+    const updated = await this.prisma.$transaction(async (tx) => {
+      await lockBranchRestaurantFinancialState(tx, branchId);
+      const locked = await tx.$queryRaw<{ id: string }[]>(Prisma.sql`
+        SELECT "id" FROM "orders"
+        WHERE "id" = ${orderId} AND "branchId" = ${branchId}
+        FOR UPDATE
+      `);
+      if (locked.length === 0)
+        throw new NotFoundException('Delivery order not found');
+      const order = await tx.order.findFirst({
+        where: { id: orderId, branchId, type: 'DELIVERY' },
+      });
+      if (!order) throw new NotFoundException('Delivery order not found');
+      const current: DeliveryStatusDto = order.deliveryStatus ?? 'UNASSIGNED';
+      if (typeof data.driverId === 'string') {
+        if (!['UNASSIGNED', 'ASSIGNED'].includes(current)) {
+          throw new BadRequestException(
+            'This delivery can no longer be reassigned',
+          );
+        }
+        const driver = await tx.user.findFirst({
+          where: {
+            id: data.driverId,
+            isActive: true,
+            branches: { some: { branchId } },
+          },
+          select: { id: true },
+        });
+        if (!driver)
+          throw new BadRequestException('Driver not found for this branch');
+      } else {
+        const status = data.deliveryStatus;
+        if (!NEXT[current].includes(status)) {
+          throw new BadRequestException(
+            `Cannot move from ${current} to ${status}`,
+          );
+        }
+        if (status === 'PICKED_UP' && !order.driverId) {
+          throw new BadRequestException('Assign a driver first');
+        }
+      }
+      return tx.order.update({
+        where: { id: orderId },
+        data,
+        include: ORDER_INCLUDE,
+      });
     });
     this.realtime.emitToBranch(branchId, 'order.updated', { id: orderId });
     void this.webhooks.emitForBranch(branchId, 'delivery.updated', {

@@ -41,9 +41,9 @@ export function TrendChart({
   const hasData = data.some((d) => Number(d[valueKey]) > 0);
 
   return (
-    <Card className="flex flex-col gap-3 p-6">
-      <h2 className="flex items-center gap-2 text-[18px] font-medium text-foreground">
-        <Icon className="h-[18px] w-[18px] text-muted-foreground" />
+    <Card className="flex flex-col gap-3 border-[#d8ddd6] bg-[#fbfaf5] p-5 shadow-sm dark:border-[#31534a] dark:bg-[#183b35]">
+      <h2 className="flex items-center gap-2 text-[18px] font-semibold text-[#102521] dark:text-[#fbfaf5]">
+        <Icon className="h-[18px] w-[18px] text-[#11795f] dark:text-[#b8df5b]" />
         {title}
       </h2>
 

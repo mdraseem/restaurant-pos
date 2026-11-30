@@ -180,6 +180,9 @@ export const checkoutSchema = z.object({
   // One per checkout attempt; a repeat of the same key is answered with the
   // original result instead of charging again.
   requestId: z.string().min(8).max(64).optional(),
+  // Required for physical cash payments so money is never silently assigned
+  // to an arbitrary drawer. It is ignored for non-cash settlement.
+  cashDrawerId: z.string().min(1).optional(),
 });
 export type CheckoutDto = z.infer<typeof checkoutSchema>;
 
@@ -187,6 +190,11 @@ export const refundSchema = z.object({
   amount: z.coerce.number().positive(),
   reason: z.string().optional(),
   method: paymentMethodSchema,
+  // Client-generated key for a retry-safe refund attempt. Nullable for
+  // compatibility with existing callers, but when supplied it is scoped to
+  // this order and must describe the same refund intent on replay.
+  requestId: z.string().min(8).max(64).optional(),
+  cashDrawerId: z.string().min(1).optional(),
   // Units physically handed back with this refund. Only these are returned to
   // stock; omit for a money-only refund (stock is left as consumed).
   returnedItems: z
@@ -239,6 +247,23 @@ export const removeOrderItemSchema = z.object({
   reason: z.string().trim().min(1, "A reason is required").max(200),
 });
 export type RemoveOrderItemDto = z.infer<typeof removeOrderItemSchema>;
+
+export const createOrderDiscountAdjustmentSchema = z.object({
+  scope: z.enum(['ORDER', 'LINE']).default('ORDER'),
+  targetOrderItemId: z.string().min(1).optional(),
+  requestedDiscountMinor: z.number().int().positive().max(100_000_000),
+  eligibleOrderItemIds: z.array(z.string().min(1)).min(1).max(200),
+  reason: z.string().trim().min(1).max(200),
+  requestId: z.string().trim().min(8).max(128),
+}).superRefine((value, ctx) => {
+  if (value.scope === 'LINE' && !value.targetOrderItemId) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'targetOrderItemId is required for LINE scope' });
+  }
+  if (value.scope === 'ORDER' && value.targetOrderItemId) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'targetOrderItemId is only valid for LINE scope' });
+  }
+});
+export type CreateOrderDiscountAdjustmentDto = z.infer<typeof createOrderDiscountAdjustmentSchema>;
 
 export const cancelOrderSchema = z.object({
   reason: z.string().trim().min(1, "A reason is required").max(200),

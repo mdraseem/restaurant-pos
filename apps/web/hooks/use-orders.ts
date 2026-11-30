@@ -11,6 +11,17 @@ import type {
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Customer } from "@/hooks/use-customers";
 import { api } from "@/lib/api";
+import { getOperationalInvalidationKeys, type OperationalSyncEvent } from "@/lib/operational-sync";
+
+function invalidateOperationalViews(
+  queryClient: ReturnType<typeof useQueryClient>,
+  branchId: string | null,
+  event: OperationalSyncEvent,
+) {
+  getOperationalInvalidationKeys(branchId, event).forEach((queryKey) =>
+    queryClient.invalidateQueries({ queryKey }),
+  );
+}
 
 export interface CreatedOrder {
   id: string;
@@ -42,13 +53,9 @@ export function useCreateOrder(branchId: string | null) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (dto: CreateOrderDto) => api.post<CreatedOrder>(`/orders?branchId=${branchId}`, dto),
-    onSuccess: () => {
-      // Without refreshing the per-table open-bill cache, going Table 1 -> 2 ->
-      // 1 showed Table 1 as having no order and the next send opened a duplicate.
-      queryClient.invalidateQueries({ queryKey: ["orders"] });
-      queryClient.invalidateQueries({ queryKey: ["floors", branchId] });
-      queryClient.invalidateQueries({ queryKey: ["dashboard", "summary", branchId] });
-    },
+    // Without refreshing the per-table open-bill cache, going Table 1 -> 2 ->
+    // 1 showed Table 1 as having no order and the next send opened a duplicate.
+    onSuccess: () => invalidateOperationalViews(queryClient, branchId, "ORDER_CREATED"),
   });
 }
 
@@ -97,11 +104,7 @@ export function useCheckoutOrder(branchId: string | null) {
   return useMutation({
     mutationFn: ({ orderId, dto }: { orderId: string; dto: CheckoutDto }) =>
       api.post<CheckoutResult>(`/orders/${orderId}/checkout?branchId=${branchId}`, dto),
-    onSettled: () => {
-      queryClient.invalidateQueries({ queryKey: ["orders"] });
-      queryClient.invalidateQueries({ queryKey: ["floors", branchId] });
-      queryClient.invalidateQueries({ queryKey: ["dashboard", "summary", branchId] });
-    },
+    onSuccess: () => invalidateOperationalViews(queryClient, branchId, "ORDER_SETTLED"),
   });
 }
 
@@ -142,6 +145,7 @@ export interface OrderDetail {
   discountAmount: string;
   tipAmount: string;
   totalAmount: string;
+  financialContext?: { currency: string; locale: string; country?: string | null } | null;
   createdAt: string;
   billedAt: string | null;
   table: { id: string; name: string | null; number: string } | null;
@@ -187,6 +191,52 @@ export function useOrder(branchId: string | null, orderId: string | null) {
   });
 }
 
+export interface FiscalDocumentSummary {
+  id: string;
+  orderId: string;
+  kind: string;
+  status: string;
+  documentSeries: string | null;
+  documentNumber: string | null;
+  totalAmount: string;
+  currency: string;
+  issuedAt: string | null;
+}
+
+export interface FiscalDocumentDetail extends FiscalDocumentSummary {
+  locale: string;
+  timezone: string;
+  taxRegime: string;
+  subtotalAmount: string;
+  discountAmount: string;
+  taxAmount: string;
+  headerSnapshot: unknown;
+  paymentSnapshot: { payments?: { method: string; amountMinor: number }[] } | null;
+  lines: {
+    id: string; lineNumber: number; sourceOrderItemId: string | null; nameSnapshot: string;
+    quantity: string; unitPrice: string; taxTreatment: string; taxRate: string;
+    netAmount: string; taxAmount: string; grossAmount: string; adjustmentSnapshot: unknown;
+  }[];
+}
+
+export function useFiscalDocuments(branchId: string | null, orderId: string | null) {
+  return useQuery({
+    queryKey: ["orders", "fiscal-documents", branchId, orderId],
+    queryFn: () => api.get<FiscalDocumentSummary[]>(`/orders/${orderId}/fiscal-documents?branchId=${branchId}`),
+    enabled: !!branchId && !!orderId,
+    retry: false,
+  });
+}
+
+export function useFiscalDocument(branchId: string | null, orderId: string | null, documentId: string | null) {
+  return useQuery({
+    queryKey: ["orders", "fiscal-document", branchId, orderId, documentId],
+    queryFn: () => api.get<FiscalDocumentDetail>(`/orders/${orderId}/fiscal-documents/${documentId}?branchId=${branchId}`),
+    enabled: !!branchId && !!orderId && !!documentId,
+    retry: false,
+  });
+}
+
 export interface ManagedOrder {
   id: string;
   orderNumber: string;
@@ -196,6 +246,7 @@ export interface ManagedOrder {
   acceptance: AcceptanceStatus;
   guestName: string | null;
   totalAmount: string;
+  financialContext: { currency: string; locale: string } | null;
   createdAt: string;
   table: { id: string; name: string | null; number: number } | null;
   customer: Customer | null;
@@ -273,10 +324,7 @@ export function useAddOrderItems(branchId: string | null) {
   return useMutation({
     mutationFn: ({ orderId, dto }: { orderId: string; dto: AddOrderItemsDto }) =>
       api.post<CreatedOrder>(`/orders/${orderId}/items?branchId=${branchId}`, dto),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["orders"] });
-      queryClient.invalidateQueries({ queryKey: ["floors", branchId] });
-    },
+    onSuccess: () => invalidateOperationalViews(queryClient, branchId, "ORDER_ITEMS_CHANGED"),
   });
 }
 
@@ -290,15 +338,6 @@ export function useMergeOrder(branchId: string | null) {
       queryClient.invalidateQueries({ queryKey: ["orders", "open", branchId] });
     },
   });
-}
-
-// Everything a changed bill can touch on screen: lists, the table map, the
-// kitchen screen, dashboard figures.
-function invalidateBillViews(queryClient: ReturnType<typeof useQueryClient>, branchId: string | null) {
-  queryClient.invalidateQueries({ queryKey: ["orders"] });
-  queryClient.invalidateQueries({ queryKey: ["floors", branchId] });
-  queryClient.invalidateQueries({ queryKey: ["kds"] });
-  queryClient.invalidateQueries({ queryKey: ["dashboard"] });
 }
 
 export function useCancelOrder(branchId: string | null) {
@@ -315,7 +354,7 @@ export function useCancelOrder(branchId: string | null) {
       source?: "STAFF" | "CUSTOMER";
       confirmStarted?: boolean;
     }) => api.post<CreatedOrder>(`/orders/${orderId}/cancel?branchId=${branchId}`, { reason, source, confirmStarted }),
-    onSuccess: () => invalidateBillViews(queryClient, branchId),
+    onSuccess: () => invalidateOperationalViews(queryClient, branchId, "ORDER_CANCELLED"),
   });
 }
 
@@ -324,7 +363,7 @@ export function useUpdateOrder(branchId: string | null) {
   return useMutation({
     mutationFn: ({ orderId, dto }: { orderId: string; dto: UpdateOrderDto }) =>
       api.patch<OrderDetail>(`/orders/${orderId}?branchId=${branchId}`, dto),
-    onSuccess: () => invalidateBillViews(queryClient, branchId),
+    onSuccess: () => invalidateOperationalViews(queryClient, branchId, "ORDER_CHANGED"),
   });
 }
 
@@ -333,7 +372,7 @@ export function useUpdateOrderItem(branchId: string | null) {
   return useMutation({
     mutationFn: ({ orderId, itemId, quantity }: { orderId: string; itemId: string; quantity: number }) =>
       api.patch<OrderDetail>(`/orders/${orderId}/items/${itemId}?branchId=${branchId}`, { quantity }),
-    onSuccess: () => invalidateBillViews(queryClient, branchId),
+    onSuccess: () => invalidateOperationalViews(queryClient, branchId, "ORDER_CHANGED"),
   });
 }
 
@@ -342,7 +381,7 @@ export function useRemoveOrderItem(branchId: string | null) {
   return useMutation({
     mutationFn: ({ orderId, itemId, reason }: { orderId: string; itemId: string; reason: string }) =>
       api.post<OrderDetail>(`/orders/${orderId}/items/${itemId}/remove?branchId=${branchId}`, { reason }),
-    onSuccess: () => invalidateBillViews(queryClient, branchId),
+    onSuccess: () => invalidateOperationalViews(queryClient, branchId, "ORDER_CHANGED"),
   });
 }
 

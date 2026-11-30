@@ -51,10 +51,10 @@ export default function LoginPage() {
   };
 
   return (
-    <main className="relative flex flex-1 items-center justify-center overflow-hidden bg-background px-4">
+    <main className="kitchnlive-auth relative flex flex-1 items-center justify-center overflow-hidden bg-[var(--kitchnlive-cream)] px-4">
       <div
         aria-hidden
-        className="pointer-events-none absolute inset-x-0 top-0 -z-10 h-[420px] bg-[radial-gradient(50%_50%_at_50%_0%,color-mix(in_oklch,var(--primary),transparent_90%),transparent)]"
+        className="pointer-events-none absolute inset-x-0 top-0 -z-10 h-[420px] bg-[radial-gradient(50%_50%_at_50%_0%,color-mix(in_oklch,var(--kitchnlive-lime),transparent_72%),transparent)]"
       />
       <motion.div
         initial={prefersReducedMotion ? false : { opacity: 0, y: 14 }}
@@ -64,12 +64,12 @@ export default function LoginPage() {
       >
         <div className="mb-10 flex flex-col items-center gap-2 text-center">
           <Link href="/">
-            <Logo size={44} />
+            <Logo variant="full" size={92} className="w-[min(100%,19rem)]" />
           </Link>
-          <h1 className="text-2xl font-semibold tracking-tight text-foreground">
-            Nodedr OrderRestro
+          <h1 className="font-[family-name:var(--kitchnlive-font-display)] text-3xl leading-tight font-semibold tracking-tight text-[var(--kitchnlive-ink)]">
+            Sign in to Kitchnlive POS
           </h1>
-          <p className="text-sm text-muted-foreground">Sign in to manage your restaurant</p>
+          <p className="font-[family-name:var(--kitchnlive-font-sans)] text-sm text-[var(--kitchnlive-muted)]">Sign in to manage your restaurant</p>
         </div>
 
         <form onSubmit={handleSubmit(onSubmit)} className="flex flex-col gap-5">
@@ -138,7 +138,7 @@ export default function LoginPage() {
             </div>
           )}
 
-          <Button type="submit" className="mt-2 h-12 text-base" disabled={login.isPending}>
+          <Button type="submit" className="kitchnlive-auth-button mt-2 h-12 text-base" disabled={login.isPending}>
             {login.isPending ? "Signing in…" : "Sign in"}
           </Button>
         </form>

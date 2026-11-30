@@ -24,11 +24,11 @@ import { ApiError } from "@/lib/api";
 
 // Status is always words plus an icon, never colour alone.
 const STATUS: Record<IntegrationStatus, { label: string; Icon: typeof CheckCircle2; tone: string }> = {
-  NOT_CONNECTED: { label: "Not connected", Icon: CircleDashed, tone: "text-muted-foreground" },
-  PENDING_CONFIGURATION: { label: "Pending configuration", Icon: AlertTriangle, tone: "text-warning" },
-  CONNECTED: { label: "Connected", Icon: CheckCircle2, tone: "text-success" },
-  SYNC_ERROR: { label: "Synchronization error", Icon: ShieldAlert, tone: "text-destructive" },
-  AUTH_EXPIRED: { label: "Authentication expired", Icon: ShieldAlert, tone: "text-destructive" },
+  NOT_CONNECTED: { label: "Not configured", Icon: CircleDashed, tone: "text-muted-foreground" },
+  PENDING_CONFIGURATION: { label: "Configured — awaiting verification", Icon: AlertTriangle, tone: "text-warning" },
+  CONNECTED: { label: "Verified", Icon: CheckCircle2, tone: "text-success" },
+  SYNC_ERROR: { label: "Error", Icon: ShieldAlert, tone: "text-destructive" },
+  AUTH_EXPIRED: { label: "Error — credentials need attention", Icon: ShieldAlert, tone: "text-destructive" },
   DISABLED: { label: "Disabled", Icon: PauseCircle, tone: "text-muted-foreground" },
 };
 
@@ -46,7 +46,7 @@ function StatusBadge({ status }: { status: IntegrationStatus }) {
 
 const SAMPLE_PAYLOAD = `{
   "event": "order.created",
-  "orderId": "ZOM-10231",
+  "orderId": "EXT-10231",
   "paymentMode": "PREPAID",
   "customer": { "name": "Asha", "phone": "9876500011" },
   "delivery": { "address": "12 MG Road", "pincode": "560001" },
@@ -82,8 +82,8 @@ function WebhookDetails({ p }: { p: IntegrationProviderInfo }) {
       <summary className="cursor-pointer font-medium text-foreground">Webhook setup</summary>
       <div className="mt-2 flex flex-col gap-2 text-muted-foreground">
         <p>
-          Give your aggregator (UrbanPiper, Petpooja, Dotpe…) or {p.name} merchant webhook this URL. The server must be
-          reachable from the internet (a Cloudflare Tunnel works).
+          Configure your approved provider or middleware to send the documented signed payload to this URL. The server must be
+          reachable from the internet.
         </p>
         <div className="flex items-center gap-2">
           <code className="min-w-0 flex-1 break-all rounded bg-background px-2 py-1 text-foreground">{url}</code>
@@ -93,7 +93,7 @@ function WebhookDetails({ p }: { p: IntegrationProviderInfo }) {
           Send <code>POST</code> JSON with headers <code>X-OrderRestro-Timestamp</code> (unix seconds) and{" "}
           <code>X-OrderRestro-Signature: sha256=HMAC_SHA256(secret, timestamp + &quot;.&quot; + body)</code>. Items are matched by
           menu item name or id; prices always come from your menu. Send <code>{`{"event":"ping"}`}</code> to test —
-          this card turns Connected only when a correctly signed event arrives.
+          this card turns Verified only when a correctly signed event arrives.
         </p>
         <pre className="overflow-x-auto rounded bg-background p-2 text-foreground">{SAMPLE_PAYLOAD}</pre>
         <p>Orders arrive as online orders waiting for acceptance. Cancel with <code>order.cancelled</code>. Full reference: docs/INTEGRATIONS.md.</p>
@@ -110,13 +110,18 @@ function ProviderCard({ p, onConfigure }: { p: IntegrationProviderInfo; onConfig
   const c = p.connection;
   const fail = (e: unknown) => toast.error(e instanceof ApiError ? e.message : "Something went wrong");
   const unsupported = !p.capabilities.receiveOrders && !p.capabilities.webhooks;
+  const providerName = p.key === "aggregator" ? "Custom Integration" : p.name;
+  const providerDescription =
+    p.key === "aggregator"
+      ? "Receive delivery orders from approved middleware using Kitchnlive's signed webhook contract."
+      : p.description;
 
   return (
     <Card className="flex flex-col gap-3 p-5">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <h3 className="text-[18px] font-medium text-foreground">{p.name}</h3>
-          <p className="text-sm text-muted-foreground">{p.description}</p>
+          <h3 className="text-[18px] font-medium text-foreground">{providerName}</h3>
+          <p className="text-sm text-muted-foreground">{providerDescription}</p>
         </div>
         {c && (
           <div className="flex shrink-0 items-center gap-2">
@@ -157,7 +162,7 @@ function ProviderCard({ p, onConfigure }: { p: IntegrationProviderInfo; onConfig
       <StatusNote note={note} onClear={clear} />
 
       <div className="flex flex-wrap items-center gap-2">
-        <Button size="sm" onClick={onConfigure}>{c ? "Configure" : "Connect"}</Button>
+        <Button size="sm" onClick={onConfigure}>{c ? "Configure" : "Set up"}</Button>
         {c && (
           <>
             <Button
@@ -171,7 +176,7 @@ function ProviderCard({ p, onConfigure }: { p: IntegrationProviderInfo; onConfig
                 })
               }
             >
-              {test.isPending ? "Checking…" : p.webhookPath ? "Check status" : "Test connection"}
+              {test.isPending ? "Checking…" : p.webhookPath ? "Check verification status" : "Test connection"}
             </Button>
             <Button size="sm" variant="ghost" onClick={() => setShowLog((v) => !v)} aria-expanded={showLog}>
               Activity
@@ -227,11 +232,11 @@ function ConfigureDialog({ p, onClose }: { p: IntegrationProviderInfo; onClose: 
     <Dialog open onOpenChange={(o) => !o && onClose()}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>{p.connection ? "Configure" : "Connect"} {p.name}</DialogTitle>
+          <DialogTitle>{p.connection ? "Configure" : "Set up"} {p.key === "aggregator" ? "Custom Integration" : p.name}</DialogTitle>
         </DialogHeader>
         <p className="text-xs text-muted-foreground">
-          Use the credentials {p.name} issued to <span className="font-medium text-foreground">your</span> restaurant.
-          They are stored encrypted and are never shown again, so copy a generated secret into your aggregator now.
+          Use a secret shared with your approved provider or middleware. It is stored encrypted and is never shown again.
+          A configured secret does not verify a provider connection; only a correctly signed delivery or ping can do that.
         </p>
         <form onSubmit={submit} className="flex flex-col gap-3" autoComplete="off">
           {p.accountIdLabel && (
@@ -309,21 +314,25 @@ function LinkCard({ href, icon: Icon, title, text }: { href: string; icon: typeo
 export default function IntegrationsPage() {
   const { data, isLoading, isError, error } = useIntegrationHub();
   const [configuring, setConfiguring] = useState<string | null>(null);
-  const delivery = data?.filter((p) => p.category === "FOOD_DELIVERY") ?? [];
+  const customDelivery = data?.filter((p) => p.key === "aggregator") ?? [];
   const current = data?.find((p) => p.key === configuring);
 
   return (
     <div className="flex flex-col gap-6">
       <div>
         <h1 className="text-[32px] font-semibold tracking-tight text-foreground">Settings</h1>
-        <p className="text-sm text-muted-foreground">Connect OrderRestro to the platforms you use</p>
+        <p className="text-sm text-muted-foreground">Connect Kitchnlive POS to the platforms you use</p>
       </div>
       <SettingsTabs />
 
       <section aria-labelledby="int-delivery" className="flex flex-col gap-3">
-        <h2 id="int-delivery" className="text-[20px] font-medium text-foreground">Food delivery platforms</h2>
-        {delivery.find((p) => p.webhookPath)?.requirements && (
-          <p className="text-sm text-muted-foreground">{delivery.find((p) => p.webhookPath)?.requirements}</p>
+        <h2 id="int-delivery" className="text-[20px] font-medium text-foreground">Custom Integration</h2>
+        <p className="text-sm text-muted-foreground">
+          External providers may require API approval, restaurant credentials, compatible payload mapping, and an internet-accessible webhook endpoint.
+          Kitchnlive POS does not include a certified adapter for a named delivery platform.
+        </p>
+        {customDelivery.find((p) => p.webhookPath)?.requirements && (
+          <p className="text-sm text-muted-foreground">{customDelivery.find((p) => p.webhookPath)?.requirements}</p>
         )}
         {isLoading ? (
           <Skeleton className="h-40 rounded-2xl" />
@@ -333,7 +342,7 @@ export default function IntegrationsPage() {
           </p>
         ) : (
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            {delivery.map((p) => (
+            {customDelivery.map((p) => (
               <ProviderCard key={p.key} p={p} onConfigure={() => setConfiguring(p.key)} />
             ))}
           </div>

@@ -8,10 +8,24 @@ const REQUEST_ID = '2f1a9a52-6c1c-4a39-9b0e-3f9e0f4c6d11';
 
 const branch = {
   id: 'b1',
+  financialProfileRevision: 4,
   isActive: true,
+  name: 'Main',
+  country: 'ES',
+  taxRegime: 'ES_IVA',
+  taxMode: 'INCLUSIVE',
+  taxLabel: null,
+  taxId: null,
+  gstNumber: null,
   kioskDineInEnabled: true,
   kioskTakeawayEnabled: true,
-  restaurant: { currency: 'EUR' },
+  taxProfileVersions: [],
+  restaurant: {
+    name: 'Test Restaurant',
+    logoUrl: null,
+    currency: 'EUR',
+    timezone: 'Europe/Madrid',
+  },
 };
 
 const dec = (v: string) => new Prisma.Decimal(v);
@@ -71,6 +85,38 @@ const p2002 = () =>
   });
 
 describe('PublicKioskService', () => {
+  it('returns projected financial metadata without profile operation or branch revision fields', async () => {
+    const { service, prisma } = build();
+    prisma.branch.findUnique.mockResolvedValueOnce({
+      ...branch,
+      taxProfileVersions: [
+        {
+          country: 'AU',
+          currency: 'AUD',
+          locale: 'en-AU',
+          timezone: 'Australia/Melbourne',
+          taxRegime: 'AU_GST',
+          taxMode: 'INCLUSIVE',
+          standardTaxRate: '10',
+          createOperationId: 'a121a00f-512f-4967-a78d-9f3e060ec62f',
+          createPayloadHash: 'private-hash',
+        },
+      ],
+    });
+
+    const response = await service.getMenu(TOKEN);
+
+    expect(response).toMatchObject({
+      currency: 'AUD',
+      locale: 'en-AU',
+      taxRegime: 'AU_GST',
+      taxMode: 'INCLUSIVE',
+    });
+    expect(JSON.stringify(response)).not.toContain('createOperationId');
+    expect(JSON.stringify(response)).not.toContain('private-hash');
+    expect(JSON.stringify(response)).not.toContain('financialProfileRevision');
+  });
+
   describe('token handling', () => {
     it('rejects a malformed token without querying the database', async () => {
       const { service, prisma } = build();
@@ -221,7 +267,12 @@ describe('PublicKioskService', () => {
         taxMode: 'INCLUSIVE',
         taxRegime: 'ES_IVA',
         taxLabel: null,
-        restaurant: { name: 'Bar', logoUrl: null, currency: 'EUR' },
+        restaurant: {
+          name: 'Bar',
+          logoUrl: null,
+          currency: 'EUR',
+          timezone: 'Europe/Madrid',
+        },
       });
       const menu = await service.getMenu(TOKEN);
       expect(menu).toMatchObject({
@@ -232,6 +283,59 @@ describe('PublicKioskService', () => {
         services: { dineIn: true, takeaway: true },
       });
       expect(menu.categories.map((c: { id: string }) => c.id)).toEqual(['c2']);
+    });
+
+    it('uses an active Australian profile without exposing its identifier', async () => {
+      const { service, publicMenu } = build();
+      publicMenu.menuCategoriesForBranch.mockResolvedValueOnce([
+        {
+          id: 'c1',
+          items: [
+            { id: 'taxable', price: '11.00', taxRatePercent: '10.00' },
+            { id: 'gst-free', price: '10.00', taxRatePercent: '0.00' },
+          ],
+        },
+      ]);
+      prismaBranch(service, {
+        ...branch,
+        country: 'IN',
+        taxRegime: 'INDIA_GST',
+        taxMode: 'EXCLUSIVE',
+        restaurant: {
+          ...branch.restaurant,
+          currency: 'INR',
+          timezone: 'Asia/Kolkata',
+        },
+        taxProfileVersions: [
+          {
+            country: 'AU',
+            currency: 'AUD',
+            locale: 'en-AU',
+            timezone: 'Australia/Melbourne',
+            taxRegime: 'AU_GST',
+            taxMode: 'INCLUSIVE',
+            taxIdentifier: '51824753556',
+            standardTaxRate: '10',
+          },
+        ],
+      });
+
+      const menu = await service.getMenu(TOKEN);
+
+      expect(menu).toMatchObject({
+        currency: 'AUD',
+        country: 'AU',
+        locale: 'en-AU',
+        timezone: 'Australia/Melbourne',
+        taxRegime: 'AU_GST',
+        taxMode: 'INCLUSIVE',
+        taxLabel: 'GST',
+      });
+      expect(menu).not.toHaveProperty('taxIdentifier');
+      expect(menu.categories[0].items).toEqual([
+        { id: 'taxable', price: '11.00', taxRatePercent: '10.00' },
+        { id: 'gst-free', price: '10.00', taxRatePercent: '0.00' },
+      ]);
     });
   });
 });

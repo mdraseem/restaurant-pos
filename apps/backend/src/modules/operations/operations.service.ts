@@ -11,6 +11,7 @@ import type {
 import { addDaysToDate, localDate } from '../../common/time';
 import { BranchTimeService } from '../../common/services/branch-time.service';
 import { PrismaService } from '../../prisma/prisma.service';
+import { lockBranchRestaurantFinancialState } from '../../common/financial/restaurant-coordination';
 
 export const ATTACHMENT_MAX_BYTES = 5 * 1024 * 1024;
 const ATTACHMENT_TYPES = new Set([
@@ -94,18 +95,20 @@ export class OperationsService {
 
   /** Records a service and pushes the next due date forward by the interval. */
   async logService(branchId: string, id: string, dto: ServiceLogDto) {
-    const eq = await this.getEquipment(branchId, id);
-    const due = nextDue(dto.servicedAt, eq.serviceIntervalDays);
-    const [log] = await this.prisma.$transaction([
-      this.prisma.serviceLog.create({
+    return this.prisma.$transaction(async (tx) => {
+      await lockBranchRestaurantFinancialState(tx, branchId);
+      const eq = await tx.equipment.findFirst({ where: { id, branchId } });
+      if (!eq) throw new NotFoundException('Equipment not found');
+      const due = nextDue(dto.servicedAt, eq.serviceIntervalDays);
+      const log = await tx.serviceLog.create({
         data: {
           equipmentId: id,
           servicedAt: asDate(dto.servicedAt),
           cost: dto.cost,
           note: dto.note,
         },
-      }),
-      this.prisma.equipment.update({
+      });
+      await tx.equipment.update({
         where: { id },
         data: {
           // Never move "last serviced" backwards when logging an old visit.
@@ -116,9 +119,9 @@ export class OperationsService {
               }
             : {}),
         },
-      }),
-    ]);
-    return log;
+      });
+      return log;
+    });
   }
 
   async listLogs(branchId: string, id: string) {

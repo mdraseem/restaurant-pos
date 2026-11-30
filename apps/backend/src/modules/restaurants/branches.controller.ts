@@ -16,13 +16,18 @@ export class BranchesController {
 
   @Auth()
   @Get()
-  listBranches(@CurrentUser() user: SessionUser) {
+  async listBranches(@CurrentUser() user: SessionUser) {
     const sees = ALL_BRANCH_ROLES.includes(user.roleName)
       ? {}
       : { users: { some: { userId: user.id } } };
-    return this.prisma.branch.findMany({
+    const branches = await this.prisma.branch.findMany({
       where: { restaurantId: user.restaurantId, isActive: true, ...sees },
       orderBy: { name: 'asc' },
+    });
+    return branches.map((branch) => {
+      const response = { ...branch };
+      Reflect.deleteProperty(response, 'financialProfileRevision');
+      return response;
     });
   }
 }

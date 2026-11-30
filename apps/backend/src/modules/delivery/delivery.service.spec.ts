@@ -18,6 +18,20 @@ function setup(order: Record<string, unknown> | null, zoneClash = false) {
       create: jest.fn().mockResolvedValue({ id: 'z1' }),
     },
   };
+  const tx = {
+    $queryRaw: jest.fn().mockResolvedValue([{ value: '0' }]),
+    branch: {
+      findUniqueOrThrow: jest.fn().mockResolvedValue({ restaurantId: 'r1' }),
+    },
+    order: prisma.order,
+    user: prisma.user,
+    deliveryZone: prisma.deliveryZone,
+  };
+  Object.assign(prisma, {
+    $transaction: jest.fn((callback: (value: typeof tx) => unknown) =>
+      callback(tx),
+    ),
+  });
   const realtime = { emitToBranch: jest.fn() };
   const webhooks = { emitForBranch: jest.fn() };
   const svc = new DeliveryService(
@@ -25,10 +39,31 @@ function setup(order: Record<string, unknown> | null, zoneClash = false) {
     realtime as never,
     webhooks as never,
   );
-  return { svc, prisma, realtime };
+  return { svc, prisma, realtime, tx };
 }
 
 describe('DeliveryService', () => {
+  it('rechecks delivery status after acquiring the coordination and order locks', async () => {
+    const { svc, prisma } = setup({ id: 'o1', deliveryStatus: 'UNASSIGNED' });
+    prisma.order.findFirst
+      .mockResolvedValueOnce({ id: 'o1', deliveryStatus: 'UNASSIGNED' })
+      .mockResolvedValueOnce({ id: 'o1', deliveryStatus: 'DELIVERED' });
+    await expect(svc.assignDriver('b1', 'o1', 'd1')).rejects.toThrow(
+      'This delivery can no longer be reassigned',
+    );
+    expect(prisma.order.update).not.toHaveBeenCalled();
+  });
+  it('does not update a delivery when coordination fails', async () => {
+    const { svc, prisma, tx } = setup({
+      id: 'o1',
+      deliveryStatus: 'UNASSIGNED',
+    });
+    tx.$queryRaw.mockRejectedValueOnce(new Error('lock failed'));
+    await expect(svc.assignDriver('b1', 'o1', 'd1')).rejects.toThrow(
+      'lock failed',
+    );
+    expect(prisma.order.update).not.toHaveBeenCalled();
+  });
   it('assigning a driver moves UNASSIGNED to ASSIGNED', async () => {
     const { svc, prisma, realtime } = setup({
       id: 'o1',

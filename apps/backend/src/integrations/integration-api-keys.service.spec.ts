@@ -15,7 +15,9 @@ const oldKey = {
 
 function build(found: unknown) {
   const tx = {
+    $queryRaw: jest.fn(async () => [{ value: '0' }]),
     integrationApiKey: {
+      findFirst: jest.fn(async () => found),
       create: jest.fn(async ({ data }: any) => ({
         id: 'k2',
         createdAt: new Date(),
@@ -51,6 +53,17 @@ describe('IntegrationApiKeysService.rotate', () => {
       where: { id: 'k1' },
       data: { revokedAt: expect.any(Date) },
     });
+    expect(tx.$queryRaw.mock.invocationCallOrder[2]).toBeLessThan(
+      tx.integrationApiKey.findFirst.mock.invocationCallOrder[0],
+    );
+  });
+
+  it('does not write when the restaurant lock fails', async () => {
+    const { svc, tx } = build(oldKey);
+    tx.$queryRaw.mockRejectedValueOnce(new Error('lock failed'));
+    await expect(svc.rotate(actor, 'k1')).rejects.toThrow('lock failed');
+    expect(tx.integrationApiKey.create).not.toHaveBeenCalled();
+    expect(tx.order.updateMany).not.toHaveBeenCalled();
   });
 
   it('404s for an unknown, revoked or other-restaurant key', async () => {

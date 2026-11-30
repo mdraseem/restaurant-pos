@@ -32,6 +32,7 @@ import { hasPermission, useCurrentUser } from "@/hooks/use-auth";
 import { StockTrackingSection } from "@/components/menu/stock-tracking-section";
 import { useDisplaySettings } from "@/hooks/use-settings";
 import { ApiError } from "@/lib/api";
+import { resolveTaxLabel } from "@nodedr-restaurant/types";
 
 // Mounted only while a specific item is being edited (see MenuPage), keyed
 // by item.id — same pattern as EditRoleDialog/EditCategoryDialog.
@@ -62,8 +63,15 @@ export function EditItemDialog({
   const { data: me } = useCurrentUser();
   const updateItem = useUpdateMenuItem(branchId);
   const uploadImage = useUploadItemImage();
-  const priceLabel =
-    settings?.branch.taxMode === "EXCLUSIVE" ? "Price (excl. tax)" : "Price (incl. tax)";
+  const taxMetadata = settings
+    ? settings.branch.financialProfile ?? {
+        taxMode: settings.branch.taxMode,
+        taxLabel: resolveTaxLabel(settings.branch.taxRegime, settings.branch.taxLabel),
+      }
+    : null;
+  const priceLabel = taxMetadata
+    ? `Price (${taxMetadata.taxMode === "EXCLUSIVE" ? "excl." : "incl."} ${taxMetadata.taxLabel})`
+    : "Price";
 
   const onFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];

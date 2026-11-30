@@ -5,6 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { Suspense, useState } from "react";
 import { ScanOrderInput } from "@/components/orders/scan-order-input";
 import { DeleteOrdersDialog } from "@/components/orders/delete-orders-dialog";
+import { FiscalReceiptPreview } from "@/components/orders/fiscal-receipt-preview";
 import { ChannelBadge, TypeBadge } from "@/components/orders/channel-badges";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -19,7 +20,8 @@ import {
   type OrderChannel,
   type OrderTab,
 } from "@/hooks/use-orders";
-import { formatCurrency } from "@/lib/format";
+import { useMoney } from "@/hooks/use-money";
+import { formatOrderListTotal } from "@/lib/order-list-money";
 import { openEntity } from "@/lib/entity-events";
 import { cn } from "@/lib/utils";
 
@@ -57,6 +59,7 @@ function timeAgo(iso: string) {
 }
 
 function OrdersView() {
+  const formatCurrency = useMoney();
   const { branchId } = useBranch();
   // Deep links from the dashboard (?tab=history&filter=online) pick the
   // starting view; after that the chips and tabs drive it as before.
@@ -157,6 +160,7 @@ function OrdersView() {
               selectable={selectable && (o.status === "PAID" || o.status === "CANCELLED")}
               selected={selected.has(o.id)}
               onToggle={() => toggle(o.id)}
+              branchId={branchId}
             />
           ))
         ) : (
@@ -225,12 +229,17 @@ function OrderRow({
   selectable,
   selected,
   onToggle,
+  branchId,
 }: {
   order: ManagedOrder;
   selectable: boolean;
   selected: boolean;
   onToggle: () => void;
+  branchId: string | null;
 }) {
+  const formatActiveMoney = useMoney();
+  const formatCurrency = (amount: number | string) =>
+    formatOrderListTotal(amount, order.financialContext, formatActiveMoney);
   const name = order.guestName ?? order.customer?.name ?? "Walk-in guest";
   const summary = order.items.map((i) => `${i.quantity}× ${i.nameSnapshot}`).join(", ");
   const rejected = order.acceptance === "REJECTED";
@@ -280,6 +289,7 @@ function OrderRow({
         </span>
       </div>
     </button>
+    {order.status === "PAID" && <div className="self-center pr-3"><FiscalReceiptPreview branchId={branchId} orderId={order.id} /></div>}
     </div>
   );
 }

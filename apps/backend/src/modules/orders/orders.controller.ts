@@ -1,5 +1,6 @@
 import {
   Body,
+  BadRequestException,
   Controller,
   ForbiddenException,
   Get,
@@ -7,6 +8,7 @@ import {
   Patch,
   Post,
   Query,
+  Req,
   Res,
   ServiceUnavailableException,
   UsePipes,
@@ -18,6 +20,7 @@ import {
   billPreviewSchema,
   checkoutSchema,
   createOrderSchema,
+  createOrderDiscountAdjustmentSchema,
   cancelOrderSchema,
   deleteOrdersSchema,
   mergeOrdersSchema,
@@ -59,9 +62,12 @@ import {
   type BranchPrinterTarget,
 } from './printer-transport';
 import { OrdersService } from './orders.service';
+import { OrderAdjustmentsService } from './order-adjustments.service';
+import { FiscalDocumentsService } from './fiscal-documents.service';
 import { buildKotHtml } from './kot.html';
 import { buildReceiptHtml } from './receipt.html';
 import { VerifactuService } from '../verifactu/verifactu.service';
+import { resolveExistingOrderFinancialContext } from '../../common/financial/financial-context';
 
 type ReceiptData = Awaited<ReturnType<OrdersService['getReceiptData']>>;
 
@@ -183,6 +189,8 @@ function mayExceedDiscountCap(user: SessionUser): boolean {
 export class OrdersController {
   constructor(
     private readonly ordersService: OrdersService,
+    private readonly adjustments: OrderAdjustmentsService,
+    private readonly fiscalDocuments: FiscalDocumentsService,
     private readonly branchAccess: BranchAccessService,
     private readonly kotPrint: KotPrintService,
     private readonly verifactu: VerifactuService,
@@ -195,7 +203,11 @@ export class OrdersController {
     @Query('branchId') branchId: string,
     @Query('tableId') tableId?: string,
   ) {
-    await this.branchAccess.assertAccess(user.restaurantId, branchId);
+    await this.branchAccess.assertAssignedAccess(
+      user.id,
+      user.restaurantId,
+      branchId,
+    );
     return this.ordersService.listOpen(branchId, tableId);
   }
 
@@ -208,12 +220,47 @@ export class OrdersController {
     @Query('channel') channel?: 'STAFF' | 'ONLINE',
     @Query('type') type?: string,
   ) {
-    await this.branchAccess.assertAccess(user.restaurantId, branchId);
+    await this.branchAccess.assertAssignedAccess(
+      user.id,
+      user.restaurantId,
+      branchId,
+    );
     return this.ordersService.listForManagement(branchId, {
       tab,
       channel,
       type,
     });
+  }
+
+  @Auth('orders.create')
+  @Get(':id/fiscal-documents')
+  async listFiscalDocuments(
+    @CurrentUser() user: SessionUser,
+    @Query('branchId') branchId: string,
+    @Param('id') id: string,
+  ) {
+    await this.branchAccess.assertAssignedAccess(
+      user.id,
+      user.restaurantId,
+      branchId,
+    );
+    return this.fiscalDocuments.listForOrder(branchId, id);
+  }
+
+  @Auth('orders.create')
+  @Get(':id/fiscal-documents/:documentId')
+  async getFiscalDocument(
+    @CurrentUser() user: SessionUser,
+    @Query('branchId') branchId: string,
+    @Param('id') id: string,
+    @Param('documentId') documentId: string,
+  ) {
+    await this.branchAccess.assertAssignedAccess(
+      user.id,
+      user.restaurantId,
+      branchId,
+    );
+    return this.fiscalDocuments.getForOrder(branchId, id, documentId);
   }
 
   @Auth('orders.create')
@@ -223,7 +270,11 @@ export class OrdersController {
     @Query('branchId') branchId: string,
     @Param('id') id: string,
   ) {
-    await this.branchAccess.assertAccess(user.restaurantId, branchId);
+    await this.branchAccess.assertAssignedAccess(
+      user.id,
+      user.restaurantId,
+      branchId,
+    );
     return this.ordersService.getOrder(branchId, id);
   }
 
@@ -235,7 +286,11 @@ export class OrdersController {
     @Query('branchId') branchId: string,
     @Body() body: unknown,
   ) {
-    await this.branchAccess.assertAccess(user.restaurantId, branchId);
+    await this.branchAccess.assertAssignedAccess(
+      user.id,
+      user.restaurantId,
+      branchId,
+    );
     return this.ordersService.createOrder(branchId, user.id, body as never);
   }
 
@@ -248,7 +303,11 @@ export class OrdersController {
     @Param('id') id: string,
     @Body() body: unknown,
   ) {
-    await this.branchAccess.assertAccess(user.restaurantId, branchId);
+    await this.branchAccess.assertAssignedAccess(
+      user.id,
+      user.restaurantId,
+      branchId,
+    );
     const { items } = body as { items: never };
     return this.ordersService.addItems(branchId, id, items);
   }
@@ -260,7 +319,11 @@ export class OrdersController {
     @Query('branchId') branchId: string,
     @Param('id') id: string,
   ) {
-    await this.branchAccess.assertAccess(user.restaurantId, branchId);
+    await this.branchAccess.assertAssignedAccess(
+      user.id,
+      user.restaurantId,
+      branchId,
+    );
     return this.ordersService.acceptOrder(branchId, id, user.id);
   }
 
@@ -273,7 +336,11 @@ export class OrdersController {
     @Param('id') id: string,
     @Body() body: unknown,
   ) {
-    await this.branchAccess.assertAccess(user.restaurantId, branchId);
+    await this.branchAccess.assertAssignedAccess(
+      user.id,
+      user.restaurantId,
+      branchId,
+    );
     const { reason } = body as { reason: string };
     return this.ordersService.rejectOrder(branchId, id, user.id, reason);
   }
@@ -286,7 +353,11 @@ export class OrdersController {
     @Param('id') id: string,
     @Body() body?: unknown,
   ) {
-    await this.branchAccess.assertAccess(user.restaurantId, branchId);
+    await this.branchAccess.assertAssignedAccess(
+      user.id,
+      user.restaurantId,
+      branchId,
+    );
     const { reason, confirmStarted, source } = cancelOrderSchema
       .partial()
       .parse(body ?? {});
@@ -309,7 +380,11 @@ export class OrdersController {
     @Param('id') id: string,
     @Body() body: unknown,
   ) {
-    await this.branchAccess.assertAccess(user.restaurantId, branchId);
+    await this.branchAccess.assertAssignedAccess(
+      user.id,
+      user.restaurantId,
+      branchId,
+    );
     return this.ordersService.updateOrder(
       branchId,
       id,
@@ -328,7 +403,11 @@ export class OrdersController {
     @Param('itemId') itemId: string,
     @Body() body: unknown,
   ) {
-    await this.branchAccess.assertAccess(user.restaurantId, branchId);
+    await this.branchAccess.assertAssignedAccess(
+      user.id,
+      user.restaurantId,
+      branchId,
+    );
     return this.ordersService.updateOrderItem(
       branchId,
       id,
@@ -348,7 +427,11 @@ export class OrdersController {
     @Param('itemId') itemId: string,
     @Body() body: unknown,
   ) {
-    await this.branchAccess.assertAccess(user.restaurantId, branchId);
+    await this.branchAccess.assertAssignedAccess(
+      user.id,
+      user.restaurantId,
+      branchId,
+    );
     return this.ordersService.removeOrderItem(
       branchId,
       id,
@@ -356,6 +439,43 @@ export class OrdersController {
       user.id,
       (body as RemoveOrderItemDto).reason,
     );
+  }
+
+  @Auth('discounts.apply')
+  @Post(':id/adjustments/discount')
+  @UsePipes(new ZodValidationPipe(createOrderDiscountAdjustmentSchema))
+  async createDiscountAdjustment(
+    @CurrentUser() user: SessionUser,
+    @Query('branchId') branchId: string,
+    @Param('id') id: string,
+    @Body() body: unknown,
+  ) {
+    await this.branchAccess.assertAssignedAccess(
+      user.id,
+      user.restaurantId,
+      branchId,
+    );
+    return this.adjustments.createDiscount(
+      branchId,
+      id,
+      user.id,
+      body as never,
+    );
+  }
+
+  @Auth('discounts.apply')
+  @Get(':id/adjustments')
+  async listAdjustments(
+    @CurrentUser() user: SessionUser,
+    @Query('branchId') branchId: string,
+    @Param('id') id: string,
+  ) {
+    await this.branchAccess.assertAssignedAccess(
+      user.id,
+      user.restaurantId,
+      branchId,
+    );
+    return this.adjustments.list(branchId, id);
   }
 
   // What discount checkout would apply right now (happy hour and/or a
@@ -368,7 +488,11 @@ export class OrdersController {
     @Param('id') id: string,
     @Body() body: { couponCode?: string },
   ) {
-    await this.branchAccess.assertAccess(user.restaurantId, branchId);
+    await this.branchAccess.assertAssignedAccess(
+      user.id,
+      user.restaurantId,
+      branchId,
+    );
     if (body?.couponCode && !user.permissions.includes('discounts.apply')) {
       throw new ForbiddenException('Missing permission to apply a coupon');
     }
@@ -385,7 +509,11 @@ export class OrdersController {
     @Param('id') id: string,
     @Body() body: unknown,
   ) {
-    await this.branchAccess.assertAccess(user.restaurantId, branchId);
+    await this.branchAccess.assertAssignedAccess(
+      user.id,
+      user.restaurantId,
+      branchId,
+    );
     const adj = body as BillPreviewDto;
     assertMayAdjust(user, adj);
     return this.ordersService.previewBill(branchId, id, adj);
@@ -399,9 +527,14 @@ export class OrdersController {
     @Query('branchId') branchId: string,
     @Param('id') id: string,
     @Body() body: unknown,
+    @Req() req: { cookies?: Record<string, string> },
   ) {
-    await this.branchAccess.assertAccess(user.restaurantId, branchId);
-    const dto = body as CheckoutDto;
+    await this.branchAccess.assertAssignedAccess(
+      user.id,
+      user.restaurantId,
+      branchId,
+    );
+    let dto = body as CheckoutDto;
     assertMayAdjust(user, dto);
     // `bills.print` (required above) only covers settling a bill at its
     // already-priced total — discounting it further is a distinct,
@@ -427,6 +560,7 @@ export class OrdersController {
       user.id,
       dto,
       mayExceedDiscountCap(user),
+      req.cookies?.nodedr_terminal,
     );
   }
 
@@ -443,7 +577,11 @@ export class OrdersController {
     @Query() query: Record<string, string>,
     @Res() res: Response,
   ) {
-    await this.branchAccess.assertAccess(user.restaurantId, branchId);
+    await this.branchAccess.assertAssignedAccess(
+      user.id,
+      user.restaurantId,
+      branchId,
+    );
     const adj = billPreviewSchema.parse(query);
     assertMayAdjust(user, adj);
     const { order, overrides } = await this.ordersService.getBillForPrint(
@@ -454,18 +592,42 @@ export class OrdersController {
     if (overrides.isProvisional) {
       await this.ordersService.recordBillPrinted(branchId, id, user.id);
     }
+    const financialResolution = resolveExistingOrderFinancialContext({
+      financialContext: order.financialContext,
+      legacyBranch: {
+        country: order.branch.country,
+        currency: order.branch.restaurant.currency,
+        locale: `en-${order.branch.country}`,
+        timezone: order.branch.restaurant.timezone,
+        taxRegime: order.branch.taxRegime,
+        taxMode: order.branch.taxMode,
+        taxId: order.branch.taxId,
+        gstNumber: order.branch.gstNumber,
+      },
+    });
+    if (financialResolution.status === 'INVALID') {
+      throw new BadRequestException(financialResolution.reason);
+    }
     const html = buildReceiptHtml({
       restaurantName: order.branch.restaurant.name,
-      currency: order.branch.restaurant.currency,
       branch: {
         name: order.branch.name,
         address: order.branch.address,
         phone: order.branch.phone,
-        gstNumber: order.branch.gstNumber,
-        taxRegime: order.branch.taxRegime,
-        taxMode: order.branch.taxMode,
-        taxLabel: order.branch.taxLabel,
-        taxId: order.branch.taxId,
+      },
+      financial: {
+        ...financialResolution.context,
+        // Legacy HTML receipts had no explicit date locale/timezone.
+        ...(financialResolution.source === 'LEGACY_BRANCH'
+          ? { locale: undefined, timezone: undefined }
+          : {}),
+        // CUSTOM has no profile-level label. Keep the legacy branch override
+        // until a future versioned profile can snapshot one.
+        taxLabel:
+          financialResolution.source === 'LEGACY_BRANCH' ||
+          financialResolution.context.taxRegime === 'CUSTOM'
+            ? order.branch.taxLabel
+            : null,
       },
       order: {
         ...toEscposOrder(order, overrides),
@@ -485,7 +647,11 @@ export class OrdersController {
     @Param('id') id: string,
     @Res() res: Response,
   ) {
-    await this.branchAccess.assertAccess(user.restaurantId, branchId);
+    await this.branchAccess.assertAssignedAccess(
+      user.id,
+      user.restaurantId,
+      branchId,
+    );
     const order = await this.ordersService.getReceiptData(branchId, id);
     const html = buildKotHtml({
       branchName: order.branch.name,
@@ -517,7 +683,11 @@ export class OrdersController {
     } | null = null;
     let connection = 'USB';
     if (branchId) {
-      await this.branchAccess.assertAccess(user.restaurantId, branchId);
+      await this.branchAccess.assertAssignedAccess(
+        user.id,
+        user.restaurantId,
+        branchId,
+      );
       const target = await this.ordersService.printerTarget(branchId);
       connection = target.printerConnection;
       if (connection === 'NETWORK' && target.printerHost) {
@@ -571,7 +741,11 @@ export class OrdersController {
       printerPort: 9100,
     };
     if (branchId) {
-      await this.branchAccess.assertAccess(user.restaurantId, branchId);
+      await this.branchAccess.assertAssignedAccess(
+        user.id,
+        user.restaurantId,
+        branchId,
+      );
       profile = await this.ordersService.printerProfile(branchId);
       target = await this.ordersService.printerTarget(branchId);
     }
@@ -596,7 +770,11 @@ export class OrdersController {
       printerPort: 9100,
     };
     if (branchId) {
-      await this.branchAccess.assertAccess(user.restaurantId, branchId);
+      await this.branchAccess.assertAssignedAccess(
+        user.id,
+        user.restaurantId,
+        branchId,
+      );
       target = await this.ordersService.printerTarget(branchId);
     }
     await this.deliver(target, buildOpenDrawer());
@@ -615,7 +793,11 @@ export class OrdersController {
     @Query('drawer') drawer?: string,
     @Query() query: Record<string, string> = {},
   ) {
-    await this.branchAccess.assertAccess(user.restaurantId, branchId);
+    await this.branchAccess.assertAssignedAccess(
+      user.id,
+      user.restaurantId,
+      branchId,
+    );
     const adj = billPreviewSchema.parse(query);
     assertMayAdjust(user, adj);
     const { order, overrides } = await this.ordersService.getBillForPrint(
@@ -623,6 +805,22 @@ export class OrdersController {
       id,
       adj,
     );
+    const financialResolution = resolveExistingOrderFinancialContext({
+      financialContext: order.financialContext,
+      legacyBranch: {
+        country: order.branch.country,
+        currency: order.branch.restaurant.currency,
+        locale: `en-${order.branch.country}`,
+        timezone: order.branch.restaurant.timezone,
+        taxRegime: order.branch.taxRegime,
+        taxMode: order.branch.taxMode,
+        taxId: order.branch.taxId,
+        gstNumber: order.branch.gstNumber,
+      },
+    });
+    if (financialResolution.status === 'INVALID') {
+      throw new BadRequestException(financialResolution.reason);
+    }
     if (overrides.isProvisional) {
       await this.ordersService.recordBillPrinted(branchId, id, user.id);
     }
@@ -636,7 +834,8 @@ export class OrdersController {
         : stored;
     const job = buildReceiptEscPosJob({
       restaurantName: order.branch.restaurant.name,
-      currency: order.branch.restaurant.currency,
+      // Retained for legacy direct callers; `financial` is authoritative here.
+      currency: financialResolution.context.currency,
       branch: {
         name: order.branch.name,
         address: order.branch.address,
@@ -646,6 +845,20 @@ export class OrdersController {
         taxMode: order.branch.taxMode,
         taxLabel: order.branch.taxLabel,
         taxId: order.branch.taxId,
+      },
+      financial: {
+        ...financialResolution.context,
+        // Legacy thermal receipts deliberately keep their server-default date
+        // formatting. Profile-backed orders use their saved locale/timezone.
+        ...(financialResolution.source === 'LEGACY_BRANCH'
+          ? { locale: undefined, timezone: undefined }
+          : {}),
+        // CUSTOM labels are not stored in the profile snapshot yet.
+        taxLabel:
+          financialResolution.source === 'LEGACY_BRANCH' ||
+          financialResolution.context.taxRegime === 'CUSTOM'
+            ? order.branch.taxLabel
+            : null,
       },
       order: {
         ...toEscposOrder(order, overrides),
@@ -672,7 +885,11 @@ export class OrdersController {
     @Param('id') id: string,
     @Query('reprint') reprint?: string,
   ) {
-    await this.branchAccess.assertAccess(user.restaurantId, branchId);
+    await this.branchAccess.assertAssignedAccess(
+      user.id,
+      user.restaurantId,
+      branchId,
+    );
     return this.kotPrint.printOrder(branchId, id, reprint === 'true');
   }
 
@@ -718,7 +935,11 @@ export class OrdersController {
     @Param('id') id: string,
     @Body() body: unknown,
   ) {
-    await this.branchAccess.assertAccess(user.restaurantId, branchId);
+    await this.branchAccess.assertAssignedAccess(
+      user.id,
+      user.restaurantId,
+      branchId,
+    );
     return this.ordersService.refund(branchId, id, user.id, body as never);
   }
 
@@ -730,7 +951,11 @@ export class OrdersController {
     @Query('branchId') branchId: string,
     @Body() body: unknown,
   ) {
-    await this.branchAccess.assertAccess(user.restaurantId, branchId);
+    await this.branchAccess.assertAssignedAccess(
+      user.id,
+      user.restaurantId,
+      branchId,
+    );
     const { orderIds, password } = body as {
       orderIds: string[];
       password: string;
@@ -752,7 +977,11 @@ export class OrdersController {
     @Param('id') id: string,
     @Body() body: unknown,
   ) {
-    await this.branchAccess.assertAccess(user.restaurantId, branchId);
+    await this.branchAccess.assertAssignedAccess(
+      user.id,
+      user.restaurantId,
+      branchId,
+    );
     const { sourceOrderId } = body as { sourceOrderId: string };
     return this.ordersService.mergeOrders(branchId, id, sourceOrderId);
   }

@@ -24,7 +24,7 @@ export function LiveStatus() {
           Live updates are paused - reconnecting. Tickets still refresh every few seconds; nothing is lost.
         </p>
       )}
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2 rounded-[var(--kitchnlive-radius-sm)] border border-[var(--kitchnlive-border)] bg-[color-mix(in_srgb,var(--kitchnlive-paper),transparent_20%)] p-2">
         {!muted && !unlocked && (
           <Button
             type="button"

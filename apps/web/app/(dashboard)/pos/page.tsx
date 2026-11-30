@@ -15,7 +15,11 @@ import { ModifierPickerDialog } from "@/components/pos/modifier-picker-dialog";
 import { PosTablePicker } from "@/components/pos/pos-table-picker";
 import { ProductGrid } from "@/components/pos/product-grid";
 import { Card } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { useBranch } from "@/hooks/use-branch";
+import { useMoney, useMoneyContext } from "@/hooks/use-money";
+import { useWorkstationTerminal } from "@/hooks/use-settings";
 import type { MenuItem } from "@/hooks/use-menu";
 import {
   useAddOrderItems,
@@ -26,7 +30,6 @@ import {
 } from "@/hooks/use-orders";
 import { useFloors, type RestaurantTable } from "@/hooks/use-tables";
 import { ApiError } from "@/lib/api";
-import { formatCurrency } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 export default function PosPage() {
@@ -39,8 +42,12 @@ export default function PosPage() {
 
 function PosPageInner() {
   const { branchId, isLoading: branchLoading } = useBranch();
+  const money = useMoneyContext();
+  const formatMoney = useMoney();
   const { note, clear: clearNote, toast } = useNoteToast();
   const floorsQuery = useFloors(branchId);
+  const workstation = useWorkstationTerminal();
+  const [terminalCredential, setTerminalCredential] = useState("");
   const floors = floorsQuery.data;
   const tables = floors?.flatMap((f) => f.tables) ?? [];
   const preselectedTableId = useSearchParams().get("tableId") ?? "";
@@ -88,9 +95,10 @@ function PosPageInner() {
               total: l.unitPrice * l.quantity,
             })),
             subtotal: lines.reduce((s, l) => s + l.unitPrice * l.quantity, 0),
+            money,
           },
     );
-  }, [lines, activeOrder]);
+  }, [lines, activeOrder, money]);
 
   const createOrder = useCreateOrder(branchId);
   const addOrderItems = useAddOrderItems(branchId);
@@ -250,8 +258,9 @@ function PosPageInner() {
   const showTablePicker = orderType === "DINE_IN" && !tableId && !activeOrder;
 
   return (
-    <div className="flex h-[calc(100dvh-10rem)] flex-col gap-4 lg:h-[calc(100dvh-8rem)]">
+    <div className="kitchnlive-pos flex h-[calc(100dvh-10rem)] flex-col gap-4 lg:h-[calc(100dvh-8rem)]">
       <StatusNote note={note} onClear={clearNote} />
+      {workstation.query.isLoading ? null : workstation.query.data ? <div className="flex items-center justify-between rounded-lg border border-primary/30 bg-primary/5 px-3 py-2 text-sm"><span>Workstation: <strong>{workstation.query.data.terminal.displayName}</strong> · {workstation.query.data.terminal.identifier} · {workstation.query.data.terminal.defaultCashDrawer?.name ?? "No default drawer"}</span><Button size="sm" variant="outline" onClick={() => workstation.deactivate.mutate(undefined, { onSuccess: () => toast.success("Workstation deactivated") })}>Deactivate workstation</Button></div> : <Card className="flex flex-wrap items-end gap-3 p-4"><div className="min-w-64 flex-1"><p className="font-medium">Workstation activation required</p><p className="text-sm text-muted-foreground">Enter the one-time terminal enrollment credential issued by a manager.</p><Input className="mt-2" value={terminalCredential} onChange={(event) => setTerminalCredential(event.target.value)} placeholder="Enrollment credential" autoComplete="off" /></div><Button disabled={!terminalCredential || workstation.activate.isPending} onClick={() => workstation.activate.mutate(terminalCredential, { onSuccess: () => { setTerminalCredential(""); toast.success("Workstation activated"); }, onError: (error) => toast.error(error instanceof ApiError ? error.message : "Could not activate workstation") })}>{workstation.activate.isPending ? "Activating…" : "Activate workstation"}</Button></Card>}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0 flex-1">
           <KitchenProgressWidget branchId={branchId} />
@@ -260,7 +269,7 @@ function PosPageInner() {
           href="/customer-display"
           target="_blank"
           rel="noreferrer"
-          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-border px-3 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground"
+          className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-[var(--kitchnlive-radius-sm)] border border-[var(--kitchnlive-border)] bg-[var(--kitchnlive-cream)] px-3 py-1.5 text-xs font-semibold text-[var(--kitchnlive-muted)] transition-colors hover:bg-[var(--kitchnlive-paper)] hover:text-[var(--kitchnlive-ink)] dark:border-[#31534a] dark:bg-[#183b35] dark:text-[#c7d3cd] dark:hover:bg-[#31534a] dark:hover:text-[var(--kitchnlive-cream)]"
           title="Opens the customer-facing screen in a new window — drag it to the second monitor"
         >
           <MonitorSmartphone className="h-3.5 w-3.5" />
@@ -271,7 +280,7 @@ function PosPageInner() {
       <BranchNotice />
 
       {showTablePicker ? (
-        <Card className="flex-1 overflow-hidden p-5">
+        <Card className="flex-1 overflow-hidden border-[var(--kitchnlive-border)] bg-[var(--kitchnlive-cream)]/80 p-5 shadow-sm dark:border-[#31534a] dark:bg-[#102521]/80">
           <PosTablePicker
             floors={floors ?? []}
             onSelect={handleTablePick}
@@ -283,13 +292,13 @@ function PosPageInner() {
         </Card>
       ) : (
         <div className="grid min-h-0 flex-1 grid-cols-1 gap-6 overflow-hidden lg:grid-cols-[1fr_360px]">
-          <Card className="min-h-0 overflow-hidden p-3 sm:p-5">
+          <Card className="min-h-0 overflow-hidden border-[var(--kitchnlive-border)] bg-[var(--kitchnlive-cream)]/80 p-3 shadow-sm dark:border-[#31534a] dark:bg-[#102521]/80 sm:p-5">
             <ProductGrid branchId={branchId} onSelect={handleSelect} />
           </Card>
 
           <Card
             className={cn(
-              "min-h-0 overflow-hidden p-5",
+              "min-h-0 overflow-hidden border-[var(--kitchnlive-border)] bg-[var(--kitchnlive-cream)]/95 p-5 shadow-[var(--kitchnlive-shadow)] dark:border-[#31534a] dark:bg-[#102521]/95",
               cartOpen
                 ? "max-lg:fixed max-lg:inset-0 max-lg:z-40 max-lg:rounded-none max-lg:p-4 max-lg:pt-[max(1rem,env(safe-area-inset-top))] max-lg:pb-[max(1rem,env(safe-area-inset-bottom))]"
                 : "max-lg:hidden",
@@ -344,8 +353,7 @@ function PosPageInner() {
         <button
           type="button"
           onClick={() => setCartOpen(true)}
-          className="fixed inset-x-3 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-30 flex h-14 items-center justify-between rounded-2xl bg-primary px-4 text-primary-foreground shadow-lg active:scale-[0.98] lg:hidden"
-          style={{ backgroundImage: "var(--gradient-primary)" }}
+          className="fixed inset-x-3 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-30 flex h-14 items-center justify-between rounded-[var(--kitchnlive-radius)] bg-[var(--kitchnlive-green)] px-4 text-[var(--kitchnlive-cream)] shadow-[var(--kitchnlive-shadow)] active:scale-[0.98] lg:hidden"
         >
           <span className="flex items-center gap-2 text-sm font-semibold">
             <ShoppingCart className="h-5 w-5" />
@@ -357,7 +365,7 @@ function PosPageInner() {
           </span>
           {!activeOrder && lines.length > 0 && (
             <span className="text-sm font-semibold tabular-nums">
-              {formatCurrency(lines.reduce((s, l) => s + l.unitPrice * l.quantity, 0))}
+              {formatMoney(lines.reduce((s, l) => s + l.unitPrice * l.quantity, 0))}
             </span>
           )}
         </button>
@@ -369,6 +377,7 @@ function PosPageInner() {
         onOpenChange={(open) => !open && setPickerItem(null)}
         onConfirm={handleModifierConfirm}
         allowCustom
+        formatMoney={formatMoney}
       />
     </div>
   );

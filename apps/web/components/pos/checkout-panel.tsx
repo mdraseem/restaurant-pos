@@ -2,7 +2,7 @@
 
 import { kitchenProgress, type PaymentMethodDto } from "@nodedr-restaurant/types";
 import { ArrowLeft, CheckCircle2, ChefHat, Pencil, Printer } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { StatusNote, useNoteToast } from "@/components/ui/status-note";
 import { Button } from "@/components/ui/button";
@@ -25,10 +25,11 @@ import {
   type CreatedOrder,
 } from "@/hooks/use-orders";
 import { usePrintKot, usePrintOrderUsb, type PrintJobResult } from "@/hooks/use-print";
-import { useDisplaySettings } from "@/hooks/use-settings";
+import { useDisplaySettings, useWorkstationTerminal } from "@/hooks/use-settings";
+import { useCashDrawers } from "@/hooks/use-accounting";
 import { api, ApiError } from "@/lib/api";
 import { discountSummary, parseMoney, planPayment } from "@/lib/bill";
-import { formatCurrency } from "@/lib/format";
+import { useMoney, useMoneyContext } from "@/hooks/use-money";
 import { cn } from "@/lib/utils";
 import { publishDisplay } from "@/lib/customer-display";
 import { playPaymentReceived } from "@/lib/celebrate";
@@ -36,6 +37,13 @@ import { buildUpiUri } from "@/lib/upi";
 import { QRCodeSVG } from "qrcode.react";
 import { openKotPrint, openReceiptPrint } from "@/lib/print";
 import { round2 } from "@/lib/pricing-preview";
+import { getCashPaymentIssue } from "@/lib/cash-checkout";
+import {
+  CHECKOUT_PANEL_FLOW,
+  getCheckoutBalancePresentation,
+  getCheckoutAdjustmentsSummary,
+  getCheckoutValueSummary,
+} from "@/lib/checkout-layout";
 
 const METHODS: PaymentMethodDto[] = ["CASH", "CARD", "UPI", "OTHER"];
 
@@ -82,6 +90,7 @@ export function CheckoutPanel({
       }
     : orderSnapshot;
   const [method, setMethod] = useState<PaymentMethodDto>("CASH");
+  const [cashDrawerId, setCashDrawerId] = useState("");
   const [amountText, setAmountText] = useState("");
   // The cashier enters either a percentage or a fixed cash amount; the server
   // prices both the same way (and enforces the cap and the reason rule).
@@ -97,7 +106,20 @@ export function CheckoutPanel({
   const [customer, setCustomer] = useState<Customer | null>(initialCustomer);
   const [couponInput, setCouponInput] = useState("");
   const [appliedCoupon, setAppliedCoupon] = useState("");
+  const [customerSectionOpen, setCustomerSectionOpen] = useState(Boolean(initialCustomer));
+  const [adjustmentsSectionOpen, setAdjustmentsSectionOpen] = useState(false);
+  const [valueSectionOpen, setValueSectionOpen] = useState(false);
+  const [splitSectionOpen, setSplitSectionOpen] = useState(false);
   const checkout = useCheckoutOrder(branchId);
+  const cashDrawersQuery = useCashDrawers(branchId);
+  const workstation = useWorkstationTerminal();
+  const activeCashDrawers = cashDrawersQuery.data?.filter((drawer) => drawer.activeShift) ?? [];
+  const configuredDefaultDrawerId = workstation.query.data?.terminal.defaultCashDrawer?.id;
+  const effectiveCashDrawerId =
+    cashDrawerId ||
+    (configuredDefaultDrawerId && activeCashDrawers.some((drawer) => drawer.id === configuredDefaultDrawerId)
+      ? configuredDefaultDrawerId
+      : "");
   const { note, clear: clearNote, toast } = useNoteToast();
   const canCancelRole = useCanCancelOrders();
   const { data: me } = useCurrentUser();
@@ -135,6 +157,14 @@ export function CheckoutPanel({
     );
   const [completed, setCompleted] = useState<CheckoutResult | null>(null);
   const { data: settings } = useDisplaySettings(branchId);
+  // Checkout always presents the currently configured restaurant currency;
+  // persisted order/fiscal views use their own snapshots instead.
+  const formatCurrency = useMoney();
+  const money = useMoneyContext();
+  const isUpiSupported =
+    (settings?.branch.financialProfile?.currency ?? settings?.restaurant.currency) === "INR" &&
+    (settings?.branch.financialProfile?.country ?? settings?.restaurant.defaultCountry ?? settings?.branch.country) === "IN";
+  const paymentMethods = isUpiSupported ? METHODS : METHODS.filter((item) => item !== "UPI");
 
   // What the guest has typed in, as numbers. Once a payment has been taken the
   // server locks the figures, so these stop mattering (and are not sent).
@@ -185,7 +215,33 @@ export function CheckoutPanel({
   const remainingDue = round2(balance - giftCardApplied);
   const entered = parseMoney(amountText);
   const plan = planPayment({ remaining: remainingDue, entered, method });
+  const cashPaymentIssue =
+    method === "CASH" && remainingDue > 0
+      ? getCashPaymentIssue({
+          workstationLoading: workstation.query.isLoading,
+          workstationAvailable: !!workstation.query.data && !workstation.query.isError,
+          terminalBranchId: workstation.query.data?.terminal.branchId ?? null,
+          branchId,
+          drawersLoading: cashDrawersQuery.isLoading,
+          drawersFailed: cashDrawersQuery.isError,
+          activeDrawerCount: activeCashDrawers.length,
+          selectedDrawerId: effectiveCashDrawerId,
+          configuredDefaultDrawerId,
+        })
+      : null;
   const split = Math.max(1, Math.floor(Number(splitCount) || 1));
+  const adjustmentsSummary = getCheckoutAdjustmentsSummary({
+    discountMode,
+    discountValue,
+    tipAmount,
+    pointsToRedeem: "0",
+  });
+  const valueSummary = getCheckoutValueSummary({
+    couponInput,
+    appliedCoupon,
+    giftCardCode,
+    giftCardBalance,
+  });
 
   const checkGiftCard = async () => {
     if (!giftCardCode) return;
@@ -208,7 +264,7 @@ export function CheckoutPanel({
   const upiVpa = settings?.restaurant.upiVpa;
   const upiName = settings?.restaurant.upiPayeeName || settings?.restaurant.name;
   const upiUri =
-    method !== "UPI" || !upiVpa || !(upiAmount > 0)
+    method !== "UPI" || !isUpiSupported || !upiVpa || !(upiAmount > 0)
       ? null
       : buildUpiUri({
           vpa: upiVpa,
@@ -223,7 +279,7 @@ export function CheckoutPanel({
   useEffect(() => {
     if (completed) return;
     if (upiUri) {
-      publishDisplay({ kind: "upi", total: upiAmount, uri: upiUri, payee: upiName || "" });
+      publishDisplay({ kind: "upi", total: upiAmount, uri: upiUri, payee: upiName || "", money });
     }
   }, [upiUri, upiAmount, upiName, completed]);
 
@@ -259,6 +315,7 @@ export function CheckoutPanel({
       giftCardCode: giftCardBalance !== null ? giftCardCode : undefined,
       payments,
       allowPartial: plan.partial || undefined,
+      ...(method === "CASH" ? { cashDrawerId: effectiveCashDrawerId || undefined } : {}),
     };
     checkout.mutate(
       { orderId: order.id, dto: { ...dto, requestId: requestIdFor(dto) } },
@@ -268,7 +325,7 @@ export function CheckoutPanel({
           setAmountText("");
           if (result.settlement.fullyPaid) {
             setCompleted(result);
-            publishDisplay({ kind: "paid", total: Number(result.totalAmount), method });
+            publishDisplay({ kind: "paid", total: Number(result.totalAmount), method, money });
             playPaymentReceived(formatCurrency(result.totalAmount));
             toast.success("Payment recorded");
           } else {
@@ -365,9 +422,108 @@ export function CheckoutPanel({
   const kitchen = live ? kitchenProgress(live.kots.map((k) => k.status)) : null;
   const paidSoFar = live?.payments ?? [];
   const partialLabel = `Record partial payment · ${formatCurrency(plan.applied)}`;
+  const paymentControls = billQuery.isError && !bill ? (
+    <QueryError
+      error={billQuery.error}
+      what="the bill"
+      onRetry={() => void billQuery.refetch()}
+      retrying={billQuery.isFetching}
+    />
+  ) : (
+    <>
+      {remainingDue > 0 && (
+        <section className="flex flex-col gap-2" aria-label="Payment method">
+          <Label>Payment method</Label>
+          <PaymentMethodButtons methods={paymentMethods} value={method} onChange={setMethod} />
+        </section>
+      )}
+
+      {remainingDue > 0 && (
+        <section className="flex flex-col gap-2" aria-label="Payment amount">
+          <Label htmlFor="amount">{method === "CASH" ? "Cash received" : "Amount to pay now"}</Label>
+          <Input
+            id="amount"
+            type="number"
+            inputMode="decimal"
+            min="0"
+            step="0.01"
+            className="h-12 text-lg tabular-nums"
+            value={amountText}
+            placeholder={String(remainingDue)}
+            onChange={(e) => setAmountText(e.target.value)}
+          />
+          {plan.valid && plan.change > 0 && (
+            <p className="rounded-lg bg-success/10 px-3 py-2 text-base font-semibold tabular-nums text-success" role="status">
+              Change due {formatCurrency(plan.change)}
+            </p>
+          )}
+          {plan.valid && plan.partial && (
+            <p className="rounded-lg bg-warning/10 px-3 py-2 text-sm text-warning" role="status">
+              Part payment — {formatCurrency(plan.balanceAfter)} will stay due and the table stays open.
+            </p>
+          )}
+          {plan.clamped && (
+            <p className="text-xs text-muted-foreground" role="status">
+              {method} can only pay the balance ({formatCurrency(remainingDue)}); only that will be charged.
+            </p>
+          )}
+        </section>
+      )}
+
+      {method === "UPI" && remainingDue > 0 && (
+        <div className="flex flex-col items-center gap-2 rounded-xl border border-border bg-white p-4">
+          {upiUri ? (
+            <>
+              <QRCodeSVG value={upiUri} size={176} level="M" marginSize={1} />
+              <p className="text-xs font-medium text-[#17251d]">
+                Scan with any UPI app · {formatCurrency(upiAmount)} pre-filled
+              </p>
+              <p className="text-[11px] text-neutral-500">Also shown on the customer display</p>
+            </>
+          ) : (
+            <p className="text-center text-xs text-neutral-600">
+              No UPI id set yet. <Link href="/settings" className="font-medium underline">Add your UPI id in Settings → Restaurant</Link> to show a payment QR here.
+            </p>
+          )}
+        </div>
+      )}
+    </>
+  );
+  const additionalPaymentOptions = !(billQuery.isError && !bill) && (
+    <CheckoutSection
+      title="Additional payment options"
+      summary={split > 1 ? `Split between ${split} guests` : "Split payment"}
+      open={splitSectionOpen}
+      onOpenChange={setSplitSectionOpen}
+    >
+      <div className="flex items-center justify-between gap-3 rounded-lg border border-border px-3 py-2">
+        <Label htmlFor="split" className="text-xs text-muted-foreground">
+          Split between
+        </Label>
+        <div className="flex items-center gap-2">
+          <Input
+            id="split"
+            type="number"
+            min="1"
+            value={splitCount}
+            onChange={(e) => setSplitCount(e.target.value)}
+            className="h-8 w-16 text-center"
+          />
+          <span className="text-xs text-muted-foreground">guests</span>
+        </div>
+      </div>
+      {split > 1 && bill && (
+        <p className="mt-2 text-center text-xs text-muted-foreground">
+          {formatCurrency(round2(balance / split))} each — enter each guest&apos;s share as a part
+          payment, or collect separately and complete payment once for the whole table.
+        </p>
+      )}
+    </CheckoutSection>
+  );
 
   return (
-    <div className="flex h-full flex-col gap-5 overflow-y-auto">
+    <div className="flex h-full min-h-0 flex-col overflow-hidden" data-checkout-flow={CHECKOUT_PANEL_FLOW.join(",")}>
+      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain pr-1">
       <StatusNote note={note} onClear={clearNote} />
       <div className="flex flex-wrap items-center justify-between gap-2">
         <Button
@@ -469,9 +625,56 @@ export function CheckoutPanel({
         </div>
       )}
 
-      <CustomerPicker branchId={branchId} customer={customer} onSelect={setCustomer} />
+      <div className="space-y-4">{paymentControls}</div>
 
-      <div className="grid grid-cols-2 gap-4">
+      <CheckoutSection
+        title="Customer and loyalty"
+        summary={
+          customer
+            ? `${customer.name ?? customer.phone} attached${Number(pointsToRedeem) > 0 ? " · Loyalty points selected" : ""}`
+            : "Attach a customer or redeem points"
+        }
+        open={customerSectionOpen}
+        onOpenChange={setCustomerSectionOpen}
+      >
+        <div className="space-y-4">
+          <CustomerPicker branchId={branchId} customer={customer} onSelect={setCustomer} />
+
+          {customer && customer.loyaltyPoints > 0 && !locked && (
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center justify-between">
+                <Label htmlFor="points">Redeem loyalty points</Label>
+                <button
+                  type="button"
+                  className="text-xs font-medium text-primary hover:underline"
+                  onClick={() =>
+                    setPointsToRedeem(String(Math.min(customer.loyaltyPoints, Math.floor(bill?.totalDue ?? 0))))
+                  }
+                >
+                  Max ({customer.loyaltyPoints} available)
+                </button>
+              </div>
+              <Input
+                id="points"
+                type="number"
+                min="0"
+                max={customer.loyaltyPoints}
+                className="h-11"
+                value={pointsToRedeem}
+                onChange={(e) => setPointsToRedeem(e.target.value)}
+              />
+            </div>
+          )}
+        </div>
+      </CheckoutSection>
+
+      <CheckoutSection
+        title="Discounts and extras"
+        summary={adjustmentsSummary}
+        open={adjustmentsSectionOpen}
+        onOpenChange={setAdjustmentsSectionOpen}
+      >
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div className="flex flex-col gap-2">
           <div className="flex items-center justify-between gap-2">
             <Label htmlFor="discount">Discount</Label>
@@ -491,7 +694,7 @@ export function CheckoutPanel({
                     discountMode === m ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-secondary",
                   )}
                 >
-                  {m === "PERCENT" ? "%" : "₹ Cash"}
+                  {m === "PERCENT" ? "%" : "Fixed amount"}
                 </button>
               ))}
             </div>
@@ -516,7 +719,7 @@ export function CheckoutPanel({
                   onClick={() => setDiscountValue(String(v))}
                   className="min-h-8 rounded-full border border-border px-2.5 text-xs text-muted-foreground transition-colors hover:bg-secondary"
                 >
-                  {discountMode === "PERCENT" ? `${v}%` : `₹${v}`}
+                  {discountMode === "PERCENT" ? `${v}%` : formatCurrency(v)}
                 </button>
               ))}
             </div>
@@ -549,34 +752,17 @@ export function CheckoutPanel({
         </div>
       </div>
 
-      {customer && customer.loyaltyPoints > 0 && !locked && (
-        <div className="flex flex-col gap-2">
-          <div className="flex items-center justify-between">
-            <Label htmlFor="points">Redeem loyalty points</Label>
-            <button
-              type="button"
-              className="text-xs font-medium text-primary hover:underline"
-              onClick={() =>
-                setPointsToRedeem(String(Math.min(customer.loyaltyPoints, Math.floor(bill?.totalDue ?? 0))))
-              }
-            >
-              Max ({customer.loyaltyPoints} available)
-            </button>
-          </div>
-          <Input
-            id="points"
-            type="number"
-            min="0"
-            max={customer.loyaltyPoints}
-            className="h-11"
-            value={pointsToRedeem}
-            onChange={(e) => setPointsToRedeem(e.target.value)}
-          />
-        </div>
-      )}
+      </CheckoutSection>
 
-      {canDiscount && !locked && (
-        <div className="flex flex-col gap-2">
+      <CheckoutSection
+        title="Discounts and stored value"
+        summary={valueSummary}
+        open={valueSectionOpen}
+        onOpenChange={setValueSectionOpen}
+      >
+        <div className="space-y-4">
+        {canDiscount && !locked && (
+          <div className="flex flex-col gap-2">
           <Label htmlFor="coupon">Coupon code (optional)</Label>
           <div className="flex gap-2">
             <Input
@@ -597,10 +783,10 @@ export function CheckoutPanel({
             </Button>
           </div>
         </div>
-      )}
+        )}
 
-      {!locked && (
-        <div className="flex flex-col gap-2">
+        {!locked && (
+          <div className="flex flex-col gap-2">
           <Label htmlFor="gift-card">Gift card code (optional)</Label>
           <div className="flex gap-2">
             <Input
@@ -629,101 +815,41 @@ export function CheckoutPanel({
             </p>
           )}
         </div>
-      )}
+        )}
+        </div>
+      </CheckoutSection>
 
-      {billQuery.isError && !bill ? (
-        <QueryError
-          error={billQuery.error}
-          what="the bill"
-          onRetry={() => void billQuery.refetch()}
-          retrying={billQuery.isFetching}
+      {additionalPaymentOptions}
+
+      </div>
+      <div className="flex shrink-0 flex-col gap-3 border-t border-[var(--kitchnlive-border)] bg-[var(--kitchnlive-cream)] pt-3 dark:border-[#31534a] dark:bg-[#102521]">
+        {method === "CASH" && remainingDue > 0 && (
+          <section className="rounded-[var(--kitchnlive-radius-sm)] border border-[var(--kitchnlive-border)] bg-[var(--kitchnlive-paper)] p-3 dark:border-[#31534a] dark:bg-[#183b35]" aria-label="Cash drawer">
+            <div className="flex items-center justify-between gap-3">
+              <Label htmlFor="cash-drawer" className="font-medium">Cash drawer</Label>
+              <span className="text-xs text-muted-foreground">An open shift is required</span>
+            </div>
+            <select id="cash-drawer" className="mt-2 h-11 w-full rounded-md border border-input bg-background px-3 text-sm" value={effectiveCashDrawerId} onChange={(event) => setCashDrawerId(event.target.value)} disabled={cashDrawersQuery.isLoading || activeCashDrawers.length === 0}>
+              <option value="">Select an active drawer</option>
+              {activeCashDrawers.map((drawer) => <option key={drawer.id} value={drawer.id}>{drawer.name}{drawer.terminalLabel ? ` · ${drawer.terminalLabel}` : ""} · shift open</option>)}
+            </select>
+            {cashPaymentIssue && <p className="mt-2 text-xs text-destructive" role="status">{cashPaymentIssue}</p>}
+            {activeCashDrawers.length === 0 && !cashDrawersQuery.isLoading && !cashDrawersQuery.isError && (
+              <Link href="/accounting" className="mt-2 inline-block text-xs font-medium text-primary underline underline-offset-2">Open a cash shift in Accounting</Link>
+            )}
+          </section>
+        )}
+        <div className="mb-2 flex items-center justify-between gap-3 rounded-[var(--kitchnlive-radius-sm)] border border-[var(--kitchnlive-border)] bg-[var(--kitchnlive-paper)] px-3 py-2 text-xs dark:border-[#31534a] dark:bg-[#183b35]">
+          <span className="font-medium text-[var(--kitchnlive-muted)] dark:text-[#c7d3cd]">Selected payment</span>
+          <span className="font-semibold text-[var(--kitchnlive-ink)] dark:text-[var(--kitchnlive-cream)]">{method}</span>
+        </div>
+        <BillSummary
+          bill={bill}
+          giftCardApplied={giftCardApplied}
+          pending={repricing || billQuery.isFetching}
+          formatCurrency={formatCurrency}
+          compact
         />
-      ) : (
-        <>
-          {remainingDue > 0 && (
-            <div className="flex flex-col gap-2">
-              <Label>Payment method</Label>
-              <PaymentMethodButtons methods={METHODS} value={method} onChange={setMethod} />
-            </div>
-          )}
-
-          {remainingDue > 0 && (
-            <div className="flex flex-col gap-2">
-              <Label htmlFor="amount">{method === "CASH" ? "Cash received" : "Amount to pay now"}</Label>
-              <Input
-                id="amount"
-                type="number"
-                inputMode="decimal"
-                min="0"
-                step="0.01"
-                className="h-12 text-lg tabular-nums"
-                value={amountText}
-                placeholder={String(remainingDue)}
-                onChange={(e) => setAmountText(e.target.value)}
-              />
-              {plan.valid && plan.change > 0 && (
-                <p className="rounded-lg bg-success/10 px-3 py-2 text-base font-semibold tabular-nums text-success" role="status">
-                  Change due {formatCurrency(plan.change)}
-                </p>
-              )}
-              {plan.valid && plan.partial && (
-                <p className="rounded-lg bg-warning/10 px-3 py-2 text-sm text-warning" role="status">
-                  Part payment — {formatCurrency(plan.balanceAfter)} will stay due and the table stays open.
-                </p>
-              )}
-              {plan.clamped && (
-                <p className="text-xs text-muted-foreground" role="status">
-                  {method} can only pay the balance ({formatCurrency(remainingDue)}); only that will be charged.
-                </p>
-              )}
-            </div>
-          )}
-
-          {method === "UPI" && remainingDue > 0 && (
-            <div className="flex flex-col items-center gap-2 rounded-xl border border-border bg-white p-4">
-              {upiUri ? (
-                <>
-                  <QRCodeSVG value={upiUri} size={176} level="M" marginSize={1} />
-                  <p className="text-xs font-medium text-[#17251d]">
-                    Scan with any UPI app · {formatCurrency(upiAmount)} pre-filled
-                  </p>
-                  <p className="text-[11px] text-neutral-500">Also shown on the customer display</p>
-                </>
-              ) : (
-                <p className="text-center text-xs text-neutral-600">
-                  No UPI id set yet. <Link href="/settings" className="font-medium underline">Add your UPI id in Settings → Restaurant</Link> to show a payment QR here.
-                </p>
-              )}
-            </div>
-          )}
-
-          <div className="flex items-center justify-between gap-3 rounded-lg border border-border px-3 py-2">
-            <Label htmlFor="split" className="text-xs text-muted-foreground">
-              Split between
-            </Label>
-            <div className="flex items-center gap-2">
-              <Input
-                id="split"
-                type="number"
-                min="1"
-                value={splitCount}
-                onChange={(e) => setSplitCount(e.target.value)}
-                className="h-8 w-16 text-center"
-              />
-              <span className="text-xs text-muted-foreground">guests</span>
-            </div>
-          </div>
-          {split > 1 && bill && (
-            <p className="-mt-2 text-center text-xs text-muted-foreground">
-              {formatCurrency(round2(balance / split))} each — enter each guest&apos;s share as a part
-              payment, or collect separately and complete payment once for the whole table.
-            </p>
-          )}
-        </>
-      )}
-
-      <div className="mt-auto flex flex-col gap-3 border-t border-border pt-4">
-        <BillSummary bill={bill} giftCardApplied={giftCardApplied} pending={repricing || billQuery.isFetching} />
 
         <div className="grid grid-cols-2 gap-2">
           <Button
@@ -751,9 +877,10 @@ export function CheckoutPanel({
         </div>
 
         <Button
-          className="h-12 text-base"
-          disabled={checkout.isPending || !bill || repricing || !plan.valid}
+          className="min-h-12 bg-[var(--kitchnlive-green)] text-base text-[var(--kitchnlive-cream)] hover:bg-[var(--kitchnlive-deep-green)]"
+          disabled={checkout.isPending || !bill || repricing || !plan.valid || (method === "CASH" && plan.applied > 0 && !!cashPaymentIssue)}
           onClick={handleCheckout}
+          title={method === "CASH" && cashPaymentIssue ? cashPaymentIssue : undefined}
         >
           {checkout.isPending
             ? "Processing…"
@@ -773,10 +900,14 @@ function BillSummary({
   bill,
   giftCardApplied,
   pending,
+  formatCurrency,
+  compact = false,
 }: {
   bill: BillPreview | undefined;
   giftCardApplied: number;
   pending: boolean;
+  formatCurrency: (value: number | string) => string;
+  compact?: boolean;
 }) {
   if (!bill) {
     return <p className="text-sm text-muted-foreground">Pricing the bill…</p>;
@@ -788,9 +919,8 @@ function BillSummary({
       : bill.discountType === "FIXED"
         ? "flat discount"
         : null;
-  return (
-    <div className={pending ? "opacity-70" : undefined} aria-busy={pending}>
-      <dl className="flex flex-col gap-1 text-sm">
+  const breakdown = (
+    <dl className="flex flex-col gap-1 text-sm">
         <Row label="Subtotal" value={formatCurrency(bill.subtotal)} />
         {bill.discountAmount > 0 && (
           <Row
@@ -809,12 +939,18 @@ function BillSummary({
         )}
         {bill.tipAmount > 0 && <Row label="Tip" value={formatCurrency(bill.tipAmount)} />}
         {bill.deliveryFee > 0 && <Row label="Delivery fee" value={formatCurrency(bill.deliveryFee)} />}
-      </dl>
-      <div className="mt-2 flex items-center justify-between border-t border-border pt-2">
-        <span className="text-sm font-medium text-foreground">Total due</span>
-        <span className="text-lg font-semibold tabular-nums text-foreground">{formatCurrency(bill.totalDue)}</span>
+    </dl>
+  );
+  const paymentPresentation = getCheckoutBalancePresentation(bill.balanceDue, bill.amountPaid, giftCardApplied);
+
+  return (
+    <div className={cn("rounded-[var(--kitchnlive-radius-sm)] bg-[var(--kitchnlive-paper)]/70 px-3 py-2 dark:bg-[#183b35]/70", pending && "opacity-70")} aria-busy={pending}>
+      {!compact && breakdown}
+      <div className="mt-2 flex items-center justify-between border-t border-[var(--kitchnlive-border)] pt-2 dark:border-[#31534a]">
+        <span className="text-sm font-semibold text-[var(--kitchnlive-ink)] dark:text-[var(--kitchnlive-cream)]">Total due</span>
+        <span className="text-lg font-semibold tabular-nums text-[var(--kitchnlive-ink)] dark:text-[var(--kitchnlive-cream)]">{formatCurrency(bill.totalDue)}</span>
       </div>
-      {bill.amountPaid > 0 && (
+      {paymentPresentation.showAmountPaid && (
         <dl className="mt-1 flex flex-col gap-1 text-sm">
           <Row label="Paid so far" value={formatCurrency(bill.amountPaid)} />
         </dl>
@@ -822,11 +958,47 @@ function BillSummary({
       {giftCardApplied > 0 && <Row label="Gift card" value={`− ${formatCurrency(giftCardApplied)}`} accent />}
       <div className="mt-1 flex items-center justify-between">
         <span className="text-sm text-muted-foreground">Balance due</span>
-        <span className="text-base font-semibold tabular-nums text-foreground">
-          {formatCurrency(Math.max(round2(bill.balanceDue - giftCardApplied), 0))}
+        <span className="text-base font-semibold tabular-nums text-[var(--kitchnlive-green)] dark:text-[var(--kitchnlive-lime)]">
+          {formatCurrency(paymentPresentation.balanceDue)}
         </span>
       </div>
+      {compact && (
+        <details className="mt-2 text-xs text-muted-foreground">
+          <summary className="cursor-pointer font-medium text-foreground focus-visible:rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+            Bill breakdown
+          </summary>
+          <div className="pt-2">{breakdown}</div>
+        </details>
+      )}
     </div>
+  );
+}
+
+function CheckoutSection({
+  title,
+  summary,
+  open,
+  onOpenChange,
+  children,
+}: {
+  title: string;
+  summary: string;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  children: ReactNode;
+}) {
+  return (
+    <details
+      className="rounded-[var(--kitchnlive-radius-sm)] border border-[var(--kitchnlive-border)] bg-[var(--kitchnlive-cream)]/45 dark:border-[#31534a] dark:bg-[#183b35]/45"
+      open={open}
+      onToggle={(event) => onOpenChange(event.currentTarget.open)}
+    >
+      <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 px-3 py-2.5 outline-none [&::-webkit-details-marker]:hidden focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset">
+        <span className="text-sm font-medium text-foreground">{title}</span>
+        <span className="max-w-[58%] truncate text-right text-xs text-muted-foreground">{summary}</span>
+      </summary>
+      <div className="border-t border-border px-3 py-3">{children}</div>
+    </details>
   );
 }
 

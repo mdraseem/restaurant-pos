@@ -21,6 +21,7 @@ const run = process.env.ORDER_FLOW_E2E ? describe : describe.skip;
 const BRANCH = 'demo-branch';
 const q = `?branchId=${BRANCH}`;
 const tag = randomUUID().slice(0, 6);
+jest.setTimeout(30_000);
 const ROLES = [
   'WAITER',
   'CASHIER',

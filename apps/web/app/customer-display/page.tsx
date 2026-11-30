@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { subscribeDisplay, type DisplayState } from "@/lib/customer-display";
-import { formatCurrency } from "@/lib/format";
+import { formatMoney } from "@/lib/format";
 import { playPaymentReceived } from "@/lib/celebrate";
 import { QRCodeSVG } from "qrcode.react";
 
@@ -14,6 +14,8 @@ import { QRCodeSVG } from "qrcode.react";
 export default function CustomerDisplayPage() {
   const [state, setState] = useState<DisplayState>({ kind: "idle" });
   useEffect(() => subscribeDisplay(setState), []);
+  const formatCurrency = (value: number) =>
+    state.kind === "idle" ? formatMoney(value, { currency: "INR", country: "IN" }) : formatMoney(value, state.money);
 
   // Chime when the payment lands. Browsers only allow audio after a click on
   // the page, so the first tap on the display arms sound for the session.

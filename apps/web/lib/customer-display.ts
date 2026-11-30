@@ -8,11 +8,17 @@ export interface DisplayLine {
   total: number;
 }
 
+export interface DisplayMoneyContext {
+  currency: string;
+  locale?: string | null;
+  country?: string | null;
+}
+
 export type DisplayState =
   | { kind: "idle" }
-  | { kind: "cart"; lines: DisplayLine[]; subtotal: number }
-  | { kind: "upi"; total: number; uri: string; payee: string }
-  | { kind: "paid"; total: number; method?: string };
+  | { kind: "cart"; lines: DisplayLine[]; subtotal: number; money: DisplayMoneyContext }
+  | { kind: "upi"; total: number; uri: string; payee: string; money: DisplayMoneyContext }
+  | { kind: "paid"; total: number; method?: string; money: DisplayMoneyContext };
 
 const CHANNEL = "orderrestro-customer-display";
 

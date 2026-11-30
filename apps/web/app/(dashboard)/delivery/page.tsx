@@ -17,7 +17,7 @@ import {
   type DeliveryStatus,
 } from "@/hooks/use-delivery";
 import { ApiError } from "@/lib/api";
-import { formatCurrency } from "@/lib/format";
+import { useMoney } from "@/hooks/use-money";
 import { cn } from "@/lib/utils";
 
 const STATUS_LABEL: Record<DeliveryStatus, string> = {
@@ -32,6 +32,7 @@ const time = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-di
 const errMsg = (e: unknown) => (e instanceof ApiError ? e.message : "Something went wrong");
 
 function DeliveryCard({ order, branchId }: { order: DeliveryOrder; branchId: string | null }) {
+  const formatCurrency = useMoney();
   const { data: drivers } = useDrivers(branchId);
   const { assign, setStatus } = useDeliveryActions(branchId);
   const status = order.deliveryStatus ?? "UNASSIGNED";
@@ -104,6 +105,7 @@ function DeliveryCard({ order, branchId }: { order: DeliveryOrder; branchId: str
 }
 
 function ZonesTab({ branchId }: { branchId: string | null }) {
+  const formatCurrency = useMoney();
   const { data: zones, isLoading } = useZones(branchId);
   const { create, remove, update } = useZoneActions(branchId);
   const [form, setForm] = useState({ name: "", fee: "40", minOrderAmount: "0", etaMinutes: "45", pincodes: "" });

@@ -10,8 +10,8 @@ export function PerformanceWidget({ branchId }: { branchId: string | null }) {
   if (!data || data.length === 0) return null;
 
   return (
-    <Card className="flex items-center gap-4 overflow-x-auto p-3">
-      <div className="flex shrink-0 items-center gap-1.5 text-xs font-medium text-muted-foreground">
+    <Card className="flex items-center gap-4 overflow-x-auto border-[var(--kitchnlive-border)] bg-[color-mix(in_srgb,var(--kitchnlive-paper),var(--card)_72%)] p-3">
+      <div className="flex shrink-0 items-center gap-1.5 text-xs font-medium text-[var(--kitchnlive-muted)]">
         <Gauge className="h-3.5 w-3.5" />
         Avg. time to ready today
       </div>

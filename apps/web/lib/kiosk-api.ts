@@ -39,7 +39,10 @@ export interface KioskMenu {
   branchName: string;
   logoUrl: string | null;
   currency: string;
+  locale: string;
+  timezone: string;
   country: string;
+  taxRegime: string;
   taxMode: "INCLUSIVE" | "EXCLUSIVE";
   taxLabel: string;
   services: { dineIn: boolean; takeaway: boolean };
