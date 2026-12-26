@@ -72,7 +72,7 @@ Both **Bill** and **KOT** have two paths in the POS:
 - *Thermal print* / *KOT (thermal)*: `POST /v1/orders/:id/print/usb` and `/print/kot`, native
   ESC/POS text sent from the **server** to the branch printer. Nothing is rendered as an image.
 
-### Connection (Settings → Thermal printer → Connection)
+### Connection (Settings → This device → Thermal printer)
 - **USB (on this server)** - the original path: a USB printer attached to the machine running the
   backend (Linux host with USB passthrough; kernel `usblp` first, libusb fallback).
 - **Network (IP address)** - raw ESC/POS over TCP to `printerHost:printerPort` (default port **9100**,
@@ -100,7 +100,7 @@ Both **Bill** and **KOT** have two paths in the POS:
   (sample ticket) - `POST /v1/orders/print/test[?kind=kot]`.
 - Migration `20261019000000_kot_printing_and_cancel_audit` is additive (existing branches stay on USB).
 
-Settings → Printer: paper width (58/80 mm), character set (CP858 default for Spanish and €, CP850,
+Settings → This device → Thermal printer: paper width (58/80 mm), character set (CP858 default for Spanish and €, CP850,
 CP437, WPC1252) and an optional column override.
 - Columns: 58 mm → 32, 80 mm → 48 (576-dot head). Existing branches were migrated to the old fixed
   **42** columns so output does not change on upgrade; clear the field to use 48.

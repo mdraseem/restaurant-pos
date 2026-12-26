@@ -5,7 +5,7 @@ orders through it and the first purchase is **paid**, both people earn points.
 Points are the same loyalty points used at checkout, so they can be redeemed
 for a discount straight away.
 
-## Settings (Settings → General → Referral rewards)
+## Settings (Settings → General → Sales & loyalty)
 
 | Setting | Default | Meaning |
 |---|---|---|

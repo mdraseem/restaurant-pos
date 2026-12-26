@@ -255,7 +255,7 @@ Yes — OrderRestro is AGPL-3.0 and installs with `docker compose up`, or as
 a one-click app on CasaOS / ZimaOS.
 
 **Does it support UPI payments and GST billing?**
-Yes. Add your UPI id under *Settings → Restaurant*; checkout then shows a
+Yes. Add your UPI id under *Settings → Tax & payments*; checkout then shows a
 scannable QR for the exact amount. GST is configured per branch, inclusive
 or exclusive.
 

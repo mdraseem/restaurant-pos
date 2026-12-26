@@ -12,7 +12,7 @@ full-screen web app (PWA shortcut).
 |---|---|
 | Public kiosk page | `/kiosk/<token>` (`apps/web/app/kiosk`, `apps/web/components/kiosk`) |
 | Public API (anonymous, token-gated) | `GET /api/v1/public/kiosk/:token` (menu) and `POST /api/v1/public/kiosk/:token/order` (`apps/backend/src/modules/public/public-kiosk.*`) |
-| Turn it on / rotate / off | **Settings → Customer kiosk** (owner/admin, `settings.manage`) |
+| Turn it on / rotate / off | **Settings → Online orders & kiosk** (owner/admin, `settings.manage`) |
 | "Eat here" / "Take away" switches | Same card; if only one is on the choice screen is skipped |
 | KDS station picker | Kitchen Display page (remembered per device and branch) |
 | Staff scan field | Orders page: scan the kiosk ticket QR or type the order number |
@@ -25,7 +25,7 @@ station chips, (b) realtime now always connects through the web origin (see §6)
 
 ## 2. Kiosk URL and launch
 
-1. In the staff app: **Settings → Customer kiosk → Enable kiosk**. Copy the address, e.g.
+1. In the staff app: **Settings → Online orders & kiosk → Enable kiosk**. Copy the address, e.g.
    `https://orderrestro.nodedrdev.com/kiosk/<32 hex characters>`. The address *is* the
    credential: anyone who has it can place orders (and nothing else). **Create new address**
    invalidates the old one immediately; **Turn kiosk off** removes it.

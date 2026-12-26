@@ -38,6 +38,7 @@ import { QRCodeSVG } from "qrcode.react";
 import { openKotPrint, openReceiptPrint } from "@/lib/print";
 import { round2 } from "@/lib/pricing-preview";
 import { getCashPaymentIssue } from "@/lib/cash-checkout";
+import { settingsSectionHref } from "@/lib/settings-sections";
 import {
   CHECKOUT_PANEL_FLOW,
   getCheckoutBalancePresentation,
@@ -482,7 +483,7 @@ export function CheckoutPanel({
             </>
           ) : (
             <p className="text-center text-xs text-neutral-600">
-              No UPI id set yet. <Link href="/settings" className="font-medium underline">Add your UPI id in Settings → Restaurant</Link> to show a payment QR here.
+              No UPI id set yet. <Link href={settingsSectionHref("payments")} className="font-medium underline">Add your UPI id in Settings → Tax &amp; payments</Link> to show a payment QR here.
             </p>
           )}
         </div>

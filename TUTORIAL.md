@@ -50,9 +50,10 @@ You land on the **Dashboard**: today's revenue, orders, occupied tables, kitchen
 
 Then open **Settings** and do these once:
 
-1. **Restaurant**: name, currency (`INR`), timezone, logo, and your **UPI id** (see [section 5](#5-get-paid-with-upi)).
-2. **This branch**: address, phone, GSTIN, **tax regime** (India GST, US Sales Tax, EU VAT or Spain IVA) and whether menu prices include tax.
-3. **Staff** and **Roles**: one account per person, each with only the permissions they need.
+1. **Restaurant**: name, currency (`INR`), timezone and logo.
+2. **This branch**: name, address and phone.
+3. **Tax & payments**: your **UPI id** (see [section 5](#5-get-paid-with-upi)), GSTIN, **tax regime** (India GST, US Sales Tax, EU VAT or Spain IVA) and whether menu prices include tax.
+4. **Staff** and **Roles**: one account per person, each with only the permissions they need.
 
 ![Settings](docs/screenshots/tutorial/settings.png)
 
@@ -107,7 +108,7 @@ OrderRestro builds a standard UPI payment link for the **exact amount due**. The
 
 ### Set up
 
-1. Go to **Settings → Restaurant**.
+1. Go to **Settings → Tax & payments**.
 2. Enter your **UPI id** (for example `yourshop@okbank`) and the **payee name** customers should see.
 3. Save.
 
