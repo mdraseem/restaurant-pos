@@ -370,7 +370,7 @@ function GeneralSettingsForm({
     updateRestaurant.mutate(
       {
         name,
-        legalName: legalName || undefined,
+        legalName: legalName.trim() || null,
         logoUrl,
         currency,
         timezone,
@@ -411,7 +411,7 @@ function GeneralSettingsForm({
   const onSubmitBranch = (e: React.FormEvent) => {
     e.preventDefault();
     updateBranch.mutate(
-      { name: branchName, address: address || undefined, phone: phone || undefined },
+      { name: branchName, address: address.trim() || null, phone: phone.trim() || null },
       {
         onSuccess: () => branchNote.toast.success("Branch details saved"),
         onError: (err) => branchNote.toast.error(err instanceof ApiError ? err.message : "Could not save"),

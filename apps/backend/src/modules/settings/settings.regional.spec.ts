@@ -31,4 +31,19 @@ describe('regional settings validation', () => {
       restaurantSettingsSchema.parse({ defaultCountry: null }).defaultCountry,
     ).toBeNull();
   });
+
+  it('stores cleared optional text as null and leaves omitted fields alone', () => {
+    for (const blank of ['', '   ', null]) {
+      expect(restaurantSettingsSchema.parse({ legalName: blank })).toEqual({
+        legalName: null,
+      });
+      expect(
+        branchSettingsSchema.parse({ address: blank, phone: blank }),
+      ).toEqual({ address: null, phone: null });
+    }
+    expect(restaurantSettingsSchema.parse({})).toStrictEqual({});
+    expect(branchSettingsSchema.parse({ phone: ' 123 ' })).toEqual({
+      phone: '123',
+    });
+  });
 });

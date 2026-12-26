@@ -7,9 +7,18 @@ import { ianaTimezoneSchema, isoCountryCodeSchema, isoCurrencyCodeSchema } from 
 // limit the layout was built around rather than letting it overflow.
 export const RESTAURANT_NAME_MAX_LENGTH = 40;
 
+// Optional text the operator can clear. Blank is stored as null, not "": payslips
+// and VERI*FACTU use `legalName ?? name`, so "" would leave the issuer empty.
+const clearableTextSchema = z
+  .string()
+  .trim()
+  .transform((value) => value || null)
+  .nullable()
+  .optional();
+
 export const restaurantSettingsSchema = z.object({
   name: z.string().min(1).max(RESTAURANT_NAME_MAX_LENGTH).optional(),
-  legalName: z.string().optional(),
+  legalName: clearableTextSchema,
   // Shown in place of the product logo in the app shell header and on the
   // login screen once set. Square, ~256x256px+ PNG/SVG with a transparent
   // background reads best in that slot — see the settings page hint text.
@@ -44,8 +53,8 @@ import { TAX_MODES, TAX_REGIMES } from "./tax";
 
 export const branchSettingsSchema = z.object({
   name: z.string().min(1).optional(),
-  address: z.string().optional(),
-  phone: z.string().optional(),
+  address: clearableTextSchema,
+  phone: clearableTextSchema,
   gstNumber: z.string().optional(),
   // Multi-region tax config — see tax.ts for the regime presets this
   // pairs with (label, default mode, CGST/SGST split).
