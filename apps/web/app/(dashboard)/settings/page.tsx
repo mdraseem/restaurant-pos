@@ -7,9 +7,6 @@ import { FinancialProfileOperations } from "@/lib/financial-profile-operations";
 import { toast } from "@/lib/toast";
 import {
   RESTAURANT_NAME_MAX_LENGTH,
-  REGIONAL_COUNTRIES,
-  REGIONAL_CURRENCIES,
-  REGIONAL_TIMEZONES,
   TAX_REGIME_PRESETS,
   TAX_REGIMES,
   type TaxMode,
@@ -23,6 +20,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { SearchSelect } from "@/components/ui/search-select";
 import { StatusNote, useNoteToast } from "@/components/ui/status-note";
 import {
   Select,
@@ -47,6 +45,7 @@ import {
 } from "@/hooks/use-settings";
 import { ApiError } from "@/lib/api";
 import { branchSettingsUpdatePayload, legacyTaxEligibility } from "@/lib/financial-profile-presentation";
+import { countryOptions, currencyOptions, timezoneOptions, withSavedOption } from "@/lib/regional-options";
 import { SETTINGS_SECTIONS, settingsSectionFrom, settingsSectionHref } from "@/lib/settings-sections";
 
 export default function SettingsPage() {
@@ -514,28 +513,40 @@ function GeneralSettingsForm({
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                 <div className="flex flex-col gap-2">
                   <Label htmlFor="r-country">Default country</Label>
-                  <Input id="r-country" list="country-options" value={defaultCountry} onChange={(e) => setDefaultCountry(e.target.value.toUpperCase())} maxLength={2} placeholder="Choose when ready" />
-                  <datalist id="country-options">{REGIONAL_COUNTRIES.map(([code, label]) => <option key={code} value={code}>{label}</option>)}</datalist>
-                  <p className="text-xs text-muted-foreground">Optional for legacy restaurants.</p>
+                  <SearchSelect
+                    id="r-country"
+                    value={defaultCountry}
+                    onValueChange={setDefaultCountry}
+                    options={withSavedOption(countryOptions(), defaultCountry)}
+                    placeholder="Choose a country"
+                    searchPlaceholder="Search countries"
+                  />
                 </div>
                 <div className="flex flex-col gap-2">
                   <Label htmlFor="r-currency">Currency</Label>
-                  <Input
+                  <SearchSelect
                     id="r-currency"
-                    list="currency-options"
                     value={currency}
-                    onChange={(e) => setCurrency(e.target.value.toUpperCase())}
-                    maxLength={3}
-                    required
+                    onValueChange={setCurrency}
+                    options={withSavedOption(currencyOptions(), currency)}
+                    searchPlaceholder="Search currencies"
                   />
-                  <datalist id="currency-options">{REGIONAL_CURRENCIES.map(([code, label]) => <option key={code} value={code}>{label}</option>)}</datalist>
                 </div>
                 <div className="flex flex-col gap-2">
                   <Label htmlFor="r-timezone">Timezone</Label>
-                  <Input id="r-timezone" list="timezone-options" value={timezone} onChange={(e) => setTimezone(e.target.value)} required />
-                  <datalist id="timezone-options">{REGIONAL_TIMEZONES.map((zone) => <option key={zone} value={zone} />)}</datalist>
+                  <SearchSelect
+                    id="r-timezone"
+                    value={timezone}
+                    onValueChange={setTimezone}
+                    options={withSavedOption(timezoneOptions(), timezone)}
+                    searchPlaceholder="Search timezones"
+                  />
                 </div>
               </div>
+              <p className="text-xs text-muted-foreground">
+                Choose your currency before adding menu items. It can&apos;t be changed once prices, orders or
+                payments exist, because saved amounts are not converted.
+              </p>
 
               <StatusNote note={saveNote} onClear={clearSaveNote} />
               <Button type="submit" disabled={updateRestaurant.isPending} className="self-start">
@@ -847,8 +858,8 @@ function LegacyTaxSettingsEditor({
       <p className="text-xs text-muted-foreground">{preset.exampleRates} — set the exact rate per menu item under Menu.</p>
       <div className="grid grid-cols-2 gap-4">
         <div className="flex flex-col gap-2">
-          <Label htmlFor="b-country">Country code</Label>
-          <Input id="b-country" list="country-options" value={draft.country} onChange={(e) => update({ country: e.target.value.toUpperCase() })} maxLength={2} />
+          <Label htmlFor="b-country">Country</Label>
+          <SearchSelect id="b-country" value={draft.country} onValueChange={(country) => update({ country })} options={withSavedOption(countryOptions(), draft.country)} searchPlaceholder="Search countries" />
         </div>
         <div className="flex flex-col gap-2">
           <Label htmlFor="b-tax-id">{TAX_REGIME_PRESETS[draft.taxRegime].taxIdLabel}</Label>

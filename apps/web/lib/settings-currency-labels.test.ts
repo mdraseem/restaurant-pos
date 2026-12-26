@@ -10,7 +10,7 @@ const settingsPage = readFileSync(
 test("keeps Settings monetary labels bound to persisted currency, not the draft input", () => {
   assert.match(settingsPage, /const persistedCurrency = restaurant\.currency;/);
   assert.match(settingsPage, /value=\{currency\}/);
-  assert.match(settingsPage, /setCurrency\(e\.target\.value\.toUpperCase\(\)\)/);
+  assert.match(settingsPage, /onValueChange=\{setCurrency\}/);
 
   for (const label of [
     ">{persistedCurrency}</span>",
