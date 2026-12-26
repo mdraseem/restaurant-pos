@@ -92,7 +92,23 @@
 }
 
 /* Auth identity is intentionally scoped: operational POS, KDS, kiosk, and
-   dashboard surfaces retain their current theme until separately approved. */
+   dashboard surfaces retain their current theme until separately approved.
+   The page background is always cream, so the text tokens are pinned to the
+   light palette too; otherwise dark mode puts near-white text on cream. */
+.kitchnlive-auth {
+  color-scheme: light;
+  --foreground: var(--kitchnlive-ink);
+  --muted-foreground: var(--kitchnlive-muted);
+  --destructive: #B91C1C;
+  --input: #87928C;
+  --ring: var(--kitchnlive-green);
+  color: var(--foreground);
+}
+
+.kitchnlive-auth [data-slot="input"] {
+  background-color: #FFFFFF;
+}
+
 .kitchnlive-auth .kitchnlive-auth-button {
   background-color: var(--kitchnlive-green);
   background-image: none;
@@ -360,6 +376,9 @@
   }
   .kitchnlive-management [data-slot="table-header"] {
     background-color: color-mix(in srgb, var(--kitchnlive-paper), transparent 18%);
+  }
+  .dark .kitchnlive-management [data-slot="table-header"] {
+    background-color: var(--muted);
   }
   .kitchnlive-management input:focus-visible,
   .kitchnlive-management [data-slot="select-trigger"]:focus-visible {
