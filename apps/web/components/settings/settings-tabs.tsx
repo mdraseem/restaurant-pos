@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useEffect, useRef } from "react";
 import { hasPermission, useCurrentUser } from "@/hooks/use-auth";
 import { useNavBadges } from "@/hooks/use-nav-badges";
 import { useBranch } from "@/hooks/use-branch";
@@ -46,8 +47,24 @@ export function SettingsTabs() {
       (!tab.country || branchCountry === tab.country),
   );
 
+  // Below lg the row scrolls sideways, so bring the current tab into view.
+  // Scrolls only the row itself; scrollIntoView could also move the page.
+  const navRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const nav = navRef.current;
+    const active = nav?.querySelector<HTMLElement>('[aria-current="page"]');
+    if (!nav || !active) return;
+    const navBox = nav.getBoundingClientRect();
+    const tabBox = active.getBoundingClientRect();
+    nav.scrollLeft += tabBox.left - navBox.left - (navBox.width - tabBox.width) / 2;
+  }, [pathname, visibleTabs.length]);
+
   return (
-    <nav className="flex gap-1 border-b border-border">
+    <nav
+      ref={navRef}
+      aria-label="Settings sections"
+      className="flex shrink-0 gap-1 overflow-x-auto border-b border-border [scrollbar-width:none] lg:flex-wrap lg:gap-y-3 lg:overflow-visible [&::-webkit-scrollbar]:hidden"
+    >
       {visibleTabs.map((tab) => {
         const isActive =
           tab.href === "/settings" ? pathname === "/settings" : pathname?.startsWith(tab.href);
@@ -55,8 +72,9 @@ export function SettingsTabs() {
           <Link
             key={tab.href}
             href={tab.href}
+            aria-current={isActive ? "page" : undefined}
             className={cn(
-              "flex items-center gap-2 border-b-2 px-3 pb-3 text-sm font-medium transition-colors",
+              "flex shrink-0 items-center gap-2 border-b-2 px-3 pb-3 text-sm font-medium whitespace-nowrap transition-colors focus-visible:-outline-offset-2",
               isActive
                 ? "border-primary text-foreground"
                 : "border-transparent text-muted-foreground hover:text-foreground",
