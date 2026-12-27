@@ -1,4 +1,5 @@
 import { WebhookOrderProvider } from './webhook-order.provider';
+import { paymentGatewayProviders } from './payment-gateways';
 import type { IntegrationProvider } from './provider';
 
 const NOTE =
@@ -28,6 +29,7 @@ const PROVIDERS: IntegrationProvider[] = [
     NOTE,
     'aggregator',
   ),
+  ...paymentGatewayProviders(),
 ];
 
 const BY_KEY = new Map(PROVIDERS.map((p) => [p.key, p]));

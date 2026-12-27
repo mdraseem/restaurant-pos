@@ -187,6 +187,29 @@ describe('receipt job', () => {
 });
 
 describe('receipt financial context', () => {
+  it('labels an Australian branch without a profile as GST and ABN', () => {
+    const job = buildReceiptEscPosJob({
+      restaurantName: 'Australian Test Restaurant',
+      currency: 'AUD',
+      branch: base.branch,
+      financial: {
+        country: 'AU',
+        currency: 'AUD',
+        taxRegime: 'CUSTOM',
+        taxMode: 'INCLUSIVE',
+        taxIdentifier: '51 824 753 556',
+        taxLabel: null,
+      },
+      order: { ...order, subtotal: 11, taxAmount: 1, totalAmount: 11 },
+      profile: resolveProfile({ codepage: 'CP437' }),
+    });
+    const { text } = readJob(job.buffer, 'CP437');
+
+    expect(text).toContain('ABN: 51 824 753 556');
+    expect(text).toContain('GST');
+    expect(text).not.toContain('CGST');
+  });
+
   it('uses a saved Australian context instead of conflicting Indian branch settings', () => {
     const job = buildReceiptEscPosJob({
       restaurantName: 'Australian Test Restaurant',

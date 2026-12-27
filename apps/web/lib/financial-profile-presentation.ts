@@ -59,7 +59,7 @@ export interface ExistingFinancialProfile {
 
 export type LegacyTaxEligibility = "EDITABLE" | "ACTIVE_PROFILE" | "LOADING" | "REFRESHING" | "UNAVAILABLE" | "CREATION_PENDING" | "UNRESOLVED_OPERATION" | "REFRESH_REQUIRED";
 
-const LEGACY_FINANCIAL_FIELDS = ["gstNumber", "country", "taxRegime", "taxMode", "taxLabel", "taxId"] as const;
+const LEGACY_FINANCIAL_FIELDS = ["gstNumber", "country", "taxRegime", "taxMode", "taxLabel", "taxId", "defaultTaxRatePercent"] as const;
 
 export function authoritativeCurrency(value: unknown): string | null {
   if (typeof value !== "string" || !value.trim()) return null;

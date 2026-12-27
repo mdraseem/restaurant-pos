@@ -41,6 +41,7 @@ export function resolvePublicFinancialMetadata({
             resolution.source === 'LEGACY_BRANCH'
               ? legacyBranch.taxLabel
               : null,
+            context.country,
           ),
   };
 }

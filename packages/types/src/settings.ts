@@ -50,6 +50,7 @@ export const restaurantSettingsSchema = z.object({
 export type RestaurantSettingsDto = z.infer<typeof restaurantSettingsSchema>;
 
 import { TAX_MODES, TAX_REGIMES } from "./tax";
+import { taxIdIssue } from "./tax-countries";
 
 export const branchSettingsSchema = z.object({
   name: z.string().min(1).optional(),
@@ -63,6 +64,8 @@ export const branchSettingsSchema = z.object({
   taxMode: z.enum(TAX_MODES).optional(),
   taxLabel: z.string().max(30).optional().nullable(),
   taxId: z.string().max(50).optional().nullable(),
+  // Pre-fills the rate on new menu items. Null follows the country's usual rate.
+  defaultTaxRatePercent: z.number().min(0).max(100).nullable().optional(),
   // Online order / table-booking handling (false = staff accept manually).
   autoConfirmOrders: z.boolean().optional(),
   autoConfirmReservations: z.boolean().optional(),
@@ -84,7 +87,10 @@ export const branchSettingsSchema = z.object({
     .nullable()
     .optional(),
   printerPort: z.number().int().min(1).max(65535).optional(),
-}).strict();
+}).strict().superRefine((value, context) => {
+  const issue = value.country ? taxIdIssue(value.country, value.taxId) : null;
+  if (issue) context.addIssue({ code: "custom", path: ["taxId"], message: issue });
+});
 export type BranchSettingsDto = z.infer<typeof branchSettingsSchema>;
 
 export const posTerminalSchema = z.object({

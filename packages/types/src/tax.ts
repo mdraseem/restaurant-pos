@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { countryTaxRules } from "./tax-countries";
 
 // Multi-region tax support (2026-09-27). A branch picks a TaxRegime, which
 // supplies sensible defaults for how the receipt labels tax and whether
@@ -91,13 +92,32 @@ export const TAX_REGIME_PRESETS: Record<TaxRegime, TaxRegimePreset> = {
 };
 
 /** Effective receipt label for a branch: explicit taxLabel override wins, else the regime preset's. */
-export function resolveTaxLabel(taxRegime: TaxRegime, taxLabel?: string | null): string {
-  return taxLabel?.trim() || TAX_REGIME_PRESETS[taxRegime].taxLabel;
+export function resolveTaxLabel(
+  taxRegime: TaxRegime,
+  taxLabel?: string | null,
+  country?: string | null,
+): string {
+  return taxLabel?.trim() || (customCountryRules(taxRegime, country) ?? TAX_REGIME_PRESETS[taxRegime]).taxLabel;
+}
+
+// Countries without a regime of their own are stored as CUSTOM plus a country.
+// CUSTOM with a country that does have one (such as the IN default) stays generic.
+function customCountryRules(taxRegime: TaxRegime, country?: string | null) {
+  if (taxRegime !== "CUSTOM" || !country) return null;
+  const rules = countryTaxRules(country);
+  return rules.regime === "CUSTOM" ? rules : null;
 }
 
 /** Effective tax-id field label for a branch. */
-export function resolveTaxIdLabel(taxRegime: TaxRegime): string {
-  return TAX_REGIME_PRESETS[taxRegime].taxIdLabel;
+export function resolveTaxIdLabel(
+  taxRegime: TaxRegime,
+  country?: string | null,
+  taxId?: string | null,
+): string {
+  const rules = customCountryRules(taxRegime, country);
+  // Australian companies may give an ACN (9 digits) instead of an ABN (11).
+  if (rules && country === "AU" && taxId?.replace(/\s/g, "").length === 9) return "ACN";
+  return (rules ?? TAX_REGIME_PRESETS[taxRegime]).taxIdLabel;
 }
 
 export const branchTaxSettingsSchema = z.object({

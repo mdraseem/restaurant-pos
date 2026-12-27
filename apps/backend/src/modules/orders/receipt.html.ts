@@ -33,6 +33,7 @@ export interface HtmlReceiptFinancialContext {
   currency: string;
   locale?: string;
   timezone?: string;
+  country?: string;
   taxRegime: string;
   taxMode: TaxMode;
   taxIdentifier: string | null;
@@ -51,8 +52,16 @@ function taxPresentation(financial: HtmlReceiptFinancialContext) {
   }
 
   return {
-    label: resolveTaxLabel(financial.taxRegime as TaxRegime, financial.taxLabel),
-    identifierLabel: resolveTaxIdLabel(financial.taxRegime as TaxRegime),
+    label: resolveTaxLabel(
+      financial.taxRegime as TaxRegime,
+      financial.taxLabel,
+      financial.country,
+    ),
+    identifierLabel: resolveTaxIdLabel(
+      financial.taxRegime as TaxRegime,
+      financial.country,
+      financial.taxIdentifier,
+    ),
     identifier: financial.taxIdentifier,
     splitCgstSgst: financial.taxRegime === 'INDIA_GST',
   };

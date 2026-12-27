@@ -18,6 +18,10 @@ export interface IntegrationConnection {
   externalAccountId: string | null;
   /** Which secret fields are set. The values themselves never leave the server. */
   credentialsSet: Record<string, boolean>;
+  /** Saved values of the non-secret fields. */
+  values: Record<string, string>;
+  /** Whether the saved keys are test or live ones, when that can be told. */
+  mode: "test" | "live" | null;
   lastSyncAt: string | null;
   lastSuccessAt: string | null;
   lastError: string | null;
@@ -33,7 +37,17 @@ export interface IntegrationProviderInfo {
   requirements: string | null;
   /** Path of the signed inbound webhook for this restaurant, when the provider receives orders. */
   webhookPath: string | null;
-  credentialFields: { key: string; label: string; secret: boolean; required: boolean; help?: string }[];
+  /** ISO countries served; null when not limited. */
+  countries: string[] | null;
+  dashboardUrl: string | null;
+  credentialFields: {
+    key: string;
+    label: string;
+    secret: boolean;
+    required: boolean;
+    help?: string;
+    options?: { value: string; label: string }[];
+  }[];
   connection: IntegrationConnection | null;
 }
 

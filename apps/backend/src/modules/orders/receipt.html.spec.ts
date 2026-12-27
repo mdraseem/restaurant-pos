@@ -162,4 +162,23 @@ describe('receipt HTML financial context', () => {
     expect(html).toContain('Service Tax (incl.)');
     expect(html).toContain('Tax ID: CUSTOM-1');
   });
+
+  it('labels branch tax settings by country when there is no profile', () => {
+    const receipt = (country: string, taxIdentifier: string) =>
+      buildReceiptHtml({
+        ...base,
+        financial: {
+          ...base.financial,
+          country,
+          taxRegime: 'CUSTOM',
+          taxLabel: null,
+          taxIdentifier,
+        },
+      });
+
+    expect(receipt('AU', '51 824 753 556')).toContain('ABN: 51 824 753 556');
+    expect(receipt('AU', '51 824 753 556')).toContain('GST (incl.)');
+    expect(receipt('AU', '004 085 616')).toContain('ACN: 004 085 616');
+    expect(receipt('ZA', '4123456789')).toContain('VAT (incl.)');
+  });
 });

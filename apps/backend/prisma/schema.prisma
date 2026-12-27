@@ -194,6 +194,8 @@ model Branch {
   taxMode   TaxMode   @default(INCLUSIVE)
   taxLabel  String?
   taxId     String?
+  // Pre-fills the rate on new menu items; null follows the country's usual rate.
+  defaultTaxRatePercent Decimal? @db.Decimal(5, 2)
   financialProfileRevision Int @default(0)
 
   // Online order / table-booking handling: false = staff must accept each

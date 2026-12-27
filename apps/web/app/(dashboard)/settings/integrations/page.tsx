@@ -21,6 +21,7 @@ import {
   type IntegrationStatus,
 } from "@/hooks/use-integration-hub";
 import { ApiError } from "@/lib/api";
+import { settingsSectionHref } from "@/lib/settings-sections";
 
 // Status is always words plus an icon, never colour alone.
 const STATUS: Record<IntegrationStatus, { label: string; Icon: typeof CheckCircle2; tone: string }> = {
@@ -359,7 +360,13 @@ export default function IntegrationsPage() {
 
       <p className="flex items-start gap-2 text-xs text-muted-foreground">
         <Link2 className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
-        Payment gateway, accounting, marketing and messaging connectors are not built yet, so they are not listed here.
+        <span>
+          Payment gateways are in{" "}
+          <Link href={settingsSectionHref("payments")} className="font-medium text-primary hover:underline">
+            Settings → Tax &amp; payments
+          </Link>
+          . Accounting, marketing and messaging connectors are not built yet.
+        </span>
       </p>
 
       {current && <ConfigureDialog key={current.key} p={current} onClose={() => setConfiguring(null)} />}

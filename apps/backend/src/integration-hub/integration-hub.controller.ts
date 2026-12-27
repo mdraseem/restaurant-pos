@@ -19,7 +19,7 @@ import { IntegrationHubService } from './integration-hub.service';
 
 const connectSchema = z.object({
   externalAccountId: z.string().trim().max(120).optional(),
-  credentials: z.record(z.string().max(60), z.string().max(500)).default({}),
+  credentials: z.record(z.string().max(60), z.string().max(2000)).default({}),
 });
 const enabledSchema = z.object({ enabled: z.boolean() });
 

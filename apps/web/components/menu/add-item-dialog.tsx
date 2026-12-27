@@ -30,6 +30,7 @@ import {
 } from "@/hooks/use-menu";
 import { useDisplaySettings } from "@/hooks/use-settings";
 import { ApiError } from "@/lib/api";
+import { newItemTaxRate } from "@/lib/branch-tax-settings";
 import { resolveTaxLabel } from "@nodedr-restaurant/types";
 
 export function AddItemDialog({
@@ -45,7 +46,8 @@ export function AddItemDialog({
   const [stationId, setStationId] = useState<string>("");
   const [price, setPrice] = useState("");
   const [halfPrice, setHalfPrice] = useState("");
-  const [taxRatePercent, setTaxRatePercent] = useState("5");
+  // Null until typed, so the branch's usual rate can fill in once it loads.
+  const [typedTaxRate, setTypedTaxRate] = useState<string | null>(null);
   const [isVeg, setIsVeg] = useState(true);
   const [imageUrl, setImageUrl] = useState<string | undefined>(undefined);
   const [imagePreview, setImagePreview] = useState<string | undefined>(undefined);
@@ -55,10 +57,11 @@ export function AddItemDialog({
   const { data: settings } = useDisplaySettings(branchId);
   const createItem = useCreateMenuItem(branchId);
   const uploadImage = useUploadItemImage();
+  const taxRatePercent = typedTaxRate ?? (settings ? newItemTaxRate(settings.branch) : "");
   const taxMetadata = settings
     ? settings.branch.financialProfile ?? {
         taxMode: settings.branch.taxMode,
-        taxLabel: resolveTaxLabel(settings.branch.taxRegime, settings.branch.taxLabel),
+        taxLabel: resolveTaxLabel(settings.branch.taxRegime, settings.branch.taxLabel, settings.branch.country),
       }
     : null;
   const priceLabel = taxMetadata
@@ -70,7 +73,7 @@ export function AddItemDialog({
     setCategoryId("");
     setStationId("");
     setPrice("");
-    setTaxRatePercent("5");
+    setTypedTaxRate(null);
     setIsVeg(true);
     setImageUrl(undefined);
     setImagePreview(undefined);
@@ -240,7 +243,7 @@ export function AddItemDialog({
                 max="100"
                 step="0.01"
                 value={taxRatePercent}
-                onChange={(e) => setTaxRatePercent(e.target.value)}
+                onChange={(e) => setTypedTaxRate(e.target.value)}
                 required
               />
             </div>

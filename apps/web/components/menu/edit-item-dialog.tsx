@@ -66,7 +66,7 @@ export function EditItemDialog({
   const taxMetadata = settings
     ? settings.branch.financialProfile ?? {
         taxMode: settings.branch.taxMode,
-        taxLabel: resolveTaxLabel(settings.branch.taxRegime, settings.branch.taxLabel),
+        taxLabel: resolveTaxLabel(settings.branch.taxRegime, settings.branch.taxLabel, settings.branch.country),
       }
     : null;
   const priceLabel = taxMetadata

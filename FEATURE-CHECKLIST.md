@@ -273,7 +273,7 @@ partially built, the note says what's missing.
 |---|---|---|
 | Cash / Card / UPI / Wallet / Bank transfer | Shipped | `PaymentMethod` enum |
 | QR payment | Planned | UPI recorded, no live QR payment collection flow |
-| Payment gateway integration | Planned | |
+| Payment gateway integration | Partial | 27 gateways: save and verify API keys in Settings → Tax & payments. Taking payments through them at checkout is not built |
 | Card terminal integration | Planned | |
 | Split payment / partial / advance payment | Planned | |
 | Refund / payment reversal | Shipped | |

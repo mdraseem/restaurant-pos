@@ -31,17 +31,23 @@ export class IntegrationHubService {
     return p;
   }
 
-  /** What the API may show: never the credentials, only which fields are set. */
+  /** What the API may show: which fields are set, and the values of non-secret ones. */
   private view(c: IntegrationConnection | null) {
     if (!c) return null;
-    const keys = (c.config as { credentialKeys?: string[] } | null)
-      ?.credentialKeys;
+    const config = c.config as {
+      credentialKeys?: string[];
+      values?: Record<string, string>;
+      mode?: 'test' | 'live' | null;
+    } | null;
+    const keys = config?.credentialKeys;
     return {
       id: c.id,
       enabled: c.enabled,
       status: c.status,
       externalAccountId: c.externalAccountId,
       credentialsSet: Object.fromEntries((keys ?? []).map((k) => [k, true])),
+      values: config?.values ?? {},
+      mode: config?.mode ?? null,
       lastSyncAt: c.lastSyncAt,
       lastSuccessAt: c.lastSuccessAt,
       lastError: c.lastError,
@@ -65,6 +71,8 @@ export class IntegrationHubService {
         ? `/api/v1/integration-hub/webhook/${restaurantId}/${p.key}`
         : null,
       requirements: p.requirements ?? null,
+      countries: p.countries ?? null,
+      dashboardUrl: p.dashboardUrl ?? null,
       credentialFields: p.credentialFields,
       connection: this.view(byProvider.get(p.key) ?? null),
     }));
@@ -136,6 +144,18 @@ export class IntegrationHubService {
     if (missing.length) {
       throw new BadRequestException(`Enter: ${missing.join(', ')}`);
     }
+    for (const f of provider.credentialFields) {
+      const value = merged[f.key];
+      if (!value) continue;
+      const allowed = f.options?.some((o) => o.value === value) ?? true;
+      if (!allowed || (f.pattern && !new RegExp(f.pattern).test(value))) {
+        throw new BadRequestException(
+          `Check the ${f.label}.${f.help ? ` ${f.help}` : ''}`,
+        );
+      }
+    }
+    const problem = provider.validate?.(merged);
+    if (problem) throw new BadRequestException(problem);
     const accountId =
       input.externalAccountId?.trim() || existing?.externalAccountId || null;
     if (provider.accountIdLabel && !provider.accountIdOptional && !accountId) {
@@ -148,7 +168,15 @@ export class IntegrationHubService {
         JSON.stringify(merged),
         ctxKey(restaurantId, providerKey),
       ),
-      config: { credentialKeys: Object.keys(merged) } as Prisma.InputJsonValue,
+      config: {
+        credentialKeys: Object.keys(merged),
+        values: Object.fromEntries(
+          provider.credentialFields
+            .filter((f) => !f.secret && merged[f.key])
+            .map((f) => [f.key, merged[f.key]]),
+        ),
+        mode: provider.modeOf?.(merged) ?? null,
+      } as Prisma.InputJsonValue,
       // Saving keys is not the same as a working connection: only a test
       // that the adapter itself observed succeeding can set CONNECTED.
       status:

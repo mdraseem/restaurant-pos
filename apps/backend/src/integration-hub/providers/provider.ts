@@ -34,6 +34,10 @@ export interface CredentialField {
   secret: boolean;
   required: boolean;
   help?: string;
+  /** When set, the value must be one of these. */
+  options?: { value: string; label: string }[];
+  /** Regular expression the value must match; `help` explains it to the user. */
+  pattern?: string;
 }
 
 export interface ProviderContext {
@@ -61,11 +65,21 @@ export interface IntegrationProvider {
   readonly accountIdLabel?: string;
   /** When true the account id may be left blank. */
   readonly accountIdOptional?: boolean;
+  /** ISO countries the platform serves; null or missing when not limited. */
+  readonly countries?: string[] | null;
+  /** Where the owner finds the credentials. */
+  readonly dashboardUrl?: string;
   /** Honest note about what must exist outside OrderRestro before this works. */
   readonly requirements?: string;
 
   /** Check the saved credentials against the platform. Must never claim success it did not observe. */
   testConnection(ctx: ProviderContext): Promise<TestResult>;
+
+  /** Whether these are test or live credentials, when that can be told. */
+  modeOf?(credentials: Record<string, string>): 'test' | 'live' | null;
+
+  /** A problem that no single field shows, in words for the owner. */
+  validate?(credentials: Record<string, string>): string | null;
 
   // Optional: only called when the matching capability is true.
   updateOrderStatus?(

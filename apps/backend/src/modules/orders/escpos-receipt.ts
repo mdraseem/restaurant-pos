@@ -104,6 +104,7 @@ export interface EscposReceiptFinancialContext {
   currency: string;
   locale?: string;
   timezone?: string;
+  country?: string;
   taxRegime: string;
   taxMode: TaxMode;
   taxIdentifier: string | null;
@@ -123,8 +124,12 @@ function taxPresentation(context: EscposReceiptFinancialContext) {
 
   const taxRegime = context.taxRegime as TaxRegime;
   return {
-    label: resolveTaxLabel(taxRegime, context.taxLabel),
-    identifierLabel: resolveTaxIdLabel(taxRegime),
+    label: resolveTaxLabel(taxRegime, context.taxLabel, context.country),
+    identifierLabel: resolveTaxIdLabel(
+      taxRegime,
+      context.country,
+      context.taxIdentifier,
+    ),
     identifier: context.taxIdentifier,
     splitCgstSgst: context.taxRegime === 'INDIA_GST',
   };

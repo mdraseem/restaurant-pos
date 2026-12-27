@@ -7,13 +7,13 @@ import { FinancialProfileOperations } from "@/lib/financial-profile-operations";
 import { toast } from "@/lib/toast";
 import {
   RESTAURANT_NAME_MAX_LENGTH,
-  TAX_REGIME_PRESETS,
-  TAX_REGIMES,
+  countryTaxRules,
+  taxIdIssue,
   type TaxMode,
-  type TaxRegime,
 } from "@nodedr-restaurant/types";
 import { KioskCard } from "@/components/settings/kiosk-card";
 import { FinancialProfileCard } from "@/components/settings/financial-profile-card";
+import { PaymentGatewaysCard } from "@/components/settings/payment-gateways-card";
 import { PrinterDiagnosticsCard } from "@/components/settings/printer-diagnostics-card";
 import { SettingsTabs } from "@/components/settings/settings-tabs";
 import { Button } from "@/components/ui/button";
@@ -44,6 +44,14 @@ import {
   type RestaurantSettings,
 } from "@/hooks/use-settings";
 import { ApiError } from "@/lib/api";
+import {
+  branchTaxDraftForCountry,
+  branchTaxPayload,
+  initialBranchTaxDraft,
+  savedBranchTaxDraft,
+  savedTaxId,
+  type BranchTaxDraft,
+} from "@/lib/branch-tax-settings";
 import { branchSettingsUpdatePayload, legacyTaxEligibility } from "@/lib/financial-profile-presentation";
 import { countryOptions, currencyOptions, timezoneOptions, withSavedOption } from "@/lib/regional-options";
 import { SETTINGS_SECTIONS, settingsSectionFrom, settingsSectionHref } from "@/lib/settings-sections";
@@ -335,7 +343,7 @@ function GeneralSettingsForm({
   const [branchName, setBranchName] = useState(branch.name);
   const [address, setAddress] = useState(branch.address ?? "");
   const [phone, setPhone] = useState(branch.phone ?? "");
-  const legacyTaxDraftRef = useRef(legacyTaxSettingsFromBranch(branch));
+  const legacyTaxDraftRef = useRef(initialBranchTaxDraft(branch, restaurant.defaultCountry));
 
   const updateRestaurant = useUpdateRestaurantSettings(branchId);
   const profileCurrencyAuthorityStatus = updateRestaurant.isPending ? "REFRESHING" : currencyAuthorityStatus;
@@ -363,6 +371,10 @@ function GeneralSettingsForm({
       || ((profileNotice?.kind === "revision-conflict" || profileNotice?.kind === "operation-conflict") && !!profileNotice.refreshFailed),
   });
   const legacyTaxEditable = eligibility === "EDITABLE";
+  // Same order as checkout: the tax profile, then the restaurant, then the branch.
+  const paymentCountry = branch.financialProfile?.country ?? restaurant.defaultCountry ?? branch.country;
+  // UPI only works in India; keep a saved id visible so it can be removed.
+  const showUpi = paymentCountry === "IN" || !!restaurant.upiVpa;
 
   const onSubmitRestaurant = (e: React.FormEvent) => {
     e.preventDefault();
@@ -421,9 +433,15 @@ function GeneralSettingsForm({
   const onSubmitLegacyTax = (e: React.FormEvent) => {
     e.preventDefault();
     if (!legacyTaxEditable) return;
+    const { country, taxId } = legacyTaxDraftRef.current;
+    const issue = taxIdIssue(country, taxId);
+    if (issue) {
+      legacyTaxNote.toast.error(issue);
+      return;
+    }
     updateLegacyTax.mutate(
       branchSettingsUpdatePayload(
-        { ...legacyTaxDraftRef.current },
+        { ...branchTaxPayload(legacyTaxDraftRef.current) },
         legacyTaxEditable,
       ),
       {
@@ -583,7 +601,9 @@ function GeneralSettingsForm({
         <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-2">
           <FinancialProfileCard branchId={branchId} restaurant={restaurant} profiles={profiles} operations={profileOperations} refreshOperations={refreshProfileOperations} currencyAuthorityStatus={profileCurrencyAuthorityStatus} />
 
-          <Card className="flex flex-col gap-4 p-6">
+          <PaymentGatewaysCard country={paymentCountry} />
+
+          {showUpi && <Card className="flex flex-col gap-4 p-6">
             <h2 className="text-[18px] font-medium text-foreground">UPI payments</h2>
             <form onSubmit={onSubmitUpi} className="flex flex-col gap-4">
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -616,7 +636,7 @@ function GeneralSettingsForm({
                 {upiSave.isPending ? "Saving…" : "Save UPI"}
               </Button>
             </form>
-          </Card>
+          </Card>}
 
           <Card className="flex flex-col gap-4 p-6">
             <div>
@@ -625,15 +645,19 @@ function GeneralSettingsForm({
             </div>
             {legacyTaxEditable ? (
               <form onSubmit={onSubmitLegacyTax} className="flex flex-col gap-4">
-                <LegacyTaxSettingsEditor branch={branch} draftRef={legacyTaxDraftRef} />
+                <LegacyTaxSettingsEditor branch={branch}
+                  key={restaurant.defaultCountry ?? ""}
+                  restaurantCountry={restaurant.defaultCountry}
+                  draftRef={legacyTaxDraftRef}
+                />
                 <Button type="submit" disabled={updateLegacyTax.isPending} className="self-start">
                   {updateLegacyTax.isPending ? "Saving…" : "Save tax settings"}
                 </Button>
               </form>
             ) : (
               <div className="flex flex-col gap-2">
-                <Label htmlFor="b-gst">GST number (legacy)</Label>
-                <Input id="b-gst" value={branch.gstNumber ?? ""} readOnly aria-readonly="true" />
+                <Label htmlFor="b-gst">{countryTaxRules(branch.country).taxIdFieldLabel} (legacy)</Label>
+                <Input id="b-gst" value={savedTaxId(branch)} readOnly aria-readonly="true" />
               </div>
             )}
             <StatusNote note={legacyTaxNote.note} onClear={legacyTaxNote.clear} />
@@ -782,38 +806,20 @@ function GeneralSettingsForm({
   );
 }
 
-interface LegacyTaxSettingsDraft {
-  gstNumber: string;
-  country: string;
-  taxRegime: TaxRegime;
-  taxMode: TaxMode;
-  taxLabel: string;
-  taxId: string;
-}
-
-function legacyTaxSettingsFromBranch(branch: BranchSettings): LegacyTaxSettingsDraft {
-  return {
-    gstNumber: branch.gstNumber ?? "",
-    country: branch.country,
-    taxRegime: branch.taxRegime,
-    taxMode: branch.taxMode,
-    taxLabel: branch.taxLabel ?? "",
-    taxId: branch.taxId ?? "",
-  };
-}
-
 function LegacyTaxSettingsEditor({
   branch,
+  restaurantCountry,
   draftRef,
 }: {
   branch: BranchSettings;
-  draftRef: React.MutableRefObject<LegacyTaxSettingsDraft>;
+  restaurantCountry: string | null;
+  draftRef: React.MutableRefObject<BranchTaxDraft>;
 }) {
-  const persistedDraft = useRef(legacyTaxSettingsFromBranch(branch));
-  const [draft, setDraft] = useState(() => legacyTaxSettingsFromBranch(branch));
-  const preset = TAX_REGIME_PRESETS[draft.taxRegime];
+  const persistedDraft = useRef(savedBranchTaxDraft(branch));
+  const [draft, setDraft] = useState(() => initialBranchTaxDraft(branch, restaurantCountry));
+  const rules = countryTaxRules(draft.country);
   useEffect(() => {
-    persistedDraft.current = legacyTaxSettingsFromBranch(branch);
+    persistedDraft.current = savedBranchTaxDraft(branch);
   }, [branch]);
   useEffect(() => {
     draftRef.current = draft;
@@ -822,56 +828,96 @@ function LegacyTaxSettingsEditor({
     draftRef.current = persistedDraft.current;
   }, [draftRef]);
 
-  const update = (change: Partial<LegacyTaxSettingsDraft>) => {
+  const update = (change: Partial<BranchTaxDraft>) => {
     const next = { ...draft, ...change };
     draftRef.current = next;
     setDraft(next);
   };
-  const onRegimeChange = (value: TaxRegime | null) => {
-    if (!value) return;
-    update({ taxRegime: value, taxMode: TAX_REGIME_PRESETS[value].defaultMode, country: TAX_REGIME_PRESETS[value].defaultCountry });
-  };
+  const chooseCountry = (country: string) => update(branchTaxDraftForCountry(branch, country));
+  const idIssue = taxIdIssue(draft.country, draft.taxId);
+  const differsFromRestaurant = !!restaurantCountry && restaurantCountry !== branch.country;
 
   return (
     <>
-      <p className="text-xs text-muted-foreground">Picks how menu prices and receipts handle tax for this branch.</p>
-      <div className="flex flex-col gap-2">
-        <Label htmlFor="b-gst">GST number (legacy)</Label>
-        <Input id="b-gst" value={draft.gstNumber} onChange={(e) => update({ gstNumber: e.target.value })} />
-      </div>
-      <div className="grid grid-cols-2 gap-4">
+      {differsFromRestaurant && draft.country === restaurantCountry && (
+        <p className="rounded-lg border border-border bg-secondary p-3 text-sm text-foreground">
+          Filled in for {countryName(restaurantCountry)}, your restaurant&apos;s country. This branch still uses{" "}
+          {countryName(branch.country)} until you save.
+        </p>
+      )}
+      {differsFromRestaurant && draft.country === branch.country && (
+        <div className="flex flex-col items-start gap-2 rounded-lg border border-border bg-secondary p-3 text-sm text-foreground">
+          <p>
+            Your restaurant&apos;s country is {countryName(restaurantCountry)}, but this branch uses the tax settings for{" "}
+            {countryName(branch.country)}.
+          </p>
+          <Button type="button" variant="outline" size="sm" onClick={() => chooseCountry(restaurantCountry)}>
+            Use {countryName(restaurantCountry)}
+          </Button>
+        </div>
+      )}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div className="flex flex-col gap-2">
-          <Label htmlFor="b-tax-regime">Region / regime</Label>
-          <Select value={draft.taxRegime} onValueChange={onRegimeChange}>
-            <SelectTrigger id="b-tax-regime"><SelectValue /></SelectTrigger>
-            <SelectContent>{TAX_REGIMES.map((regime) => <SelectItem key={regime} value={regime}>{TAX_REGIME_PRESETS[regime].displayName}</SelectItem>)}</SelectContent>
-          </Select>
+          <Label htmlFor="b-country">Country</Label>
+          <SearchSelect id="b-country" value={draft.country} onValueChange={chooseCountry} options={withSavedOption(countryOptions(), draft.country)} searchPlaceholder="Search countries" />
+        </div>
+        <div className="flex flex-col gap-2">
+          <Label htmlFor="b-tax-id">{rules.taxIdFieldLabel}</Label>
+          <Input
+            id="b-tax-id"
+            value={draft.taxId}
+            maxLength={50}
+            autoComplete="off"
+            aria-invalid={!!idIssue}
+            aria-describedby="b-tax-id-hint"
+            onChange={(e) => update({ taxId: e.target.value })}
+          />
+          <p id="b-tax-id-hint" className={idIssue ? "text-xs text-destructive" : "text-xs text-muted-foreground"}>
+            {idIssue ?? rules.taxIdHint ?? "Printed on receipts."}
+          </p>
+        </div>
+        <div className="flex flex-col gap-2">
+          <Label htmlFor="b-tax-rate">Usual {draft.taxLabel.trim() || rules.taxLabel} rate (%)</Label>
+          <Input
+            id="b-tax-rate"
+            type="number"
+            min="0"
+            max="100"
+            step="0.01"
+            value={draft.taxRate}
+            onChange={(e) => update({ taxRate: e.target.value })}
+          />
         </div>
         <div className="flex flex-col gap-2">
           <Label htmlFor="b-tax-mode">Menu prices are</Label>
           <Select value={draft.taxMode} onValueChange={(value) => update({ taxMode: value as TaxMode })}>
-            <SelectTrigger id="b-tax-mode"><SelectValue /></SelectTrigger>
-            <SelectContent><SelectItem value="INCLUSIVE">Tax-inclusive</SelectItem><SelectItem value="EXCLUSIVE">Tax-exclusive (tax added at checkout)</SelectItem></SelectContent>
+            <SelectTrigger id="b-tax-mode" className="w-full"><SelectValue>{(value: TaxMode) => TAX_MODE_LABELS[value]}</SelectValue></SelectTrigger>
+            <SelectContent>
+              <SelectItem value="INCLUSIVE">{TAX_MODE_LABELS.INCLUSIVE}</SelectItem>
+              <SelectItem value="EXCLUSIVE">{TAX_MODE_LABELS.EXCLUSIVE}</SelectItem>
+            </SelectContent>
           </Select>
         </div>
       </div>
-      <p className="text-xs text-muted-foreground">{preset.exampleRates} — set the exact rate per menu item under Menu.</p>
-      <div className="grid grid-cols-2 gap-4">
-        <div className="flex flex-col gap-2">
-          <Label htmlFor="b-country">Country</Label>
-          <SearchSelect id="b-country" value={draft.country} onValueChange={(country) => update({ country })} options={withSavedOption(countryOptions(), draft.country)} searchPlaceholder="Search countries" />
-        </div>
-        <div className="flex flex-col gap-2">
-          <Label htmlFor="b-tax-id">{TAX_REGIME_PRESETS[draft.taxRegime].taxIdLabel}</Label>
-          <Input id="b-tax-id" value={draft.taxId} onChange={(e) => update({ taxId: e.target.value })} />
-        </div>
-      </div>
+      <p className="text-xs text-muted-foreground">
+        {rules.rateNote ? `${rules.rateNote} ` : ""}The rate fills in when you add a menu item. Items already on your menu
+        keep their own rate, which you can change under Menu. Check rates with your tax adviser.
+      </p>
       <div className="flex flex-col gap-2">
-        <Label htmlFor="b-tax-label">Receipt label override (optional)</Label>
-        <Input id="b-tax-label" value={draft.taxLabel} onChange={(e) => update({ taxLabel: e.target.value })} placeholder={preset.taxLabel} />
+        <Label htmlFor="b-tax-label">Tax name on receipts (optional)</Label>
+        <Input id="b-tax-label" value={draft.taxLabel} maxLength={30} onChange={(e) => update({ taxLabel: e.target.value })} placeholder={rules.taxLabel} />
       </div>
     </>
   );
+}
+
+const TAX_MODE_LABELS: Record<TaxMode, string> = {
+  INCLUSIVE: "Tax included",
+  EXCLUSIVE: "Tax added at checkout",
+};
+
+function countryName(country: string): string {
+  return new Intl.DisplayNames(["en"], { type: "region" }).of(country) ?? country;
 }
 
 function legacyTaxLockMessage(eligibility: ReturnType<typeof legacyTaxEligibility>): string {
@@ -883,6 +929,6 @@ function legacyTaxLockMessage(eligibility: ReturnType<typeof legacyTaxEligibilit
     case "CREATION_PENDING": return "Financial profile creation is pending. Legacy tax fields remain locked.";
     case "UNRESOLVED_OPERATION": return "A financial profile operation has an unresolved outcome. Retry or resolve it before editing legacy tax settings.";
     case "REFRESH_REQUIRED": return "Refresh the authoritative financial configuration before editing legacy tax settings.";
-    case "EDITABLE": return "No active financial profile is confirmed. Legacy branch tax settings are available as the fallback for unsnapshotted orders.";
+    case "EDITABLE": return "Used for orders while this branch has no active financial profile. Choosing a country fills in its usual tax settings.";
   }
 }

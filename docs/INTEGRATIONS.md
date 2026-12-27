@@ -67,6 +67,16 @@ platform or the aggregator.
 2. Register it in `providers/registry.ts`.
 3. Add tests next to `test/integration-hub.e2e-spec.ts`.
 
+### Payment gateways
+
+Payment gateways are entries in `providers/payment-gateways.ts`: fields,
+countries, and one read-only call that proves the keys work. They appear in
+Settings → Tax & payments. Request hosts must be fixed or picked from validated
+options, redirects are not followed, and only the gateway's own answer can set
+`CONNECTED`. No gateway takes payments at checkout yet.
+
+### Order adapters
+
 Nothing in POS, KDS or order management changes: an adapter that receives
 orders should create them through the existing order service as an ONLINE order
 requiring acceptance, setting `externalSource` + `externalOrderId` (unique per

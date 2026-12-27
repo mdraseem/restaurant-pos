@@ -41,6 +41,7 @@ export interface BranchSettings {
   taxMode: TaxMode;
   taxLabel: string | null;
   taxId: string | null;
+  defaultTaxRatePercent?: string | null;
   financialProfile?: {
     country: string;
     currency: string;
@@ -86,7 +87,7 @@ export type DisplayRestaurant = Pick<
 >;
 export type DisplayBranch = Pick<
   BranchSettings,
-  "id" | "name" | "address" | "phone" | "gstNumber" | "country" | "taxRegime" | "taxMode" | "taxLabel" | "taxId" | "financialProfile"
+  "id" | "name" | "address" | "phone" | "gstNumber" | "country" | "taxRegime" | "taxMode" | "taxLabel" | "taxId" | "defaultTaxRatePercent" | "financialProfile"
 >;
 
 export function useDisplaySettings(branchId: string | null) {

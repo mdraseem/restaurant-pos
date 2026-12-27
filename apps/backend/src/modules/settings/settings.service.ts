@@ -64,6 +64,7 @@ export class SettingsService {
         taxMode: true,
         taxLabel: true,
         taxId: true,
+        defaultTaxRatePercent: true,
         taxProfileVersions: {
           where: { retiredAt: null },
           orderBy: { version: 'desc' },
@@ -119,6 +120,7 @@ export class SettingsService {
               : resolveTaxLabel(
                   resolution.context.taxRegime as TaxRegime,
                   null,
+                  resolution.context.country,
                 ),
         }
       : null;
